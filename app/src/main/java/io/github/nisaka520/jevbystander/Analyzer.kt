@@ -58,7 +58,7 @@ object Analyzer {
         if (cfg.showAnalyzing) Toast3.toast(ctx, "Jev 分析中…")
         AppLog.add("判读开始：标题=${digest.title} 关系=${contact.relation} 上下文=${cfg.contextN} 语言=${cfg.lang} 消息长度=${target.text.length}")
 
-        pool.execute {
+        pool.execute(guarded(ctx) {
             val body = Prompt.requestJson(state, cfg.model, cfg.lang)
             val t0 = System.currentTimeMillis()
             val result = JevHttp.analyze(cfg.apiKey, body)
@@ -80,6 +80,25 @@ object Analyzer {
                     }
                 }
             }
+        })
+    }
+
+    /**
+     * 判读线程的统一收口：**任何** Throwable 都要复位 `running`。
+     *
+     * 为什么必须有它：`running` 是「正在判读」的闸门，原来只有正常走完才在末尾复位；
+     * 线程体里 `Verdicts.parse` 的 `Json.parse` 是递归下降，响应体又是外部输入，
+     * 畸形/超深响应抛的是 `StackOverflowError`（Error，catch(Exception) 接不住）。
+     * 一旦漏掉，`busy()` 永远为真：自动模式静默不动，手动入口一直弹「上一次还在判读中」，
+     * 只能杀进程才恢复。
+     */
+    private fun guarded(ctx: Context, body: () -> Unit): Runnable = Runnable {
+        try {
+            body()
+        } catch (t: Throwable) {
+            AppLog.add("判读线程异常（已复位，下次仍可判读）：${t.javaClass.simpleName} ${t.message ?: ""}")
+            Toast3.toast(ctx, "判读出错：" + t.javaClass.simpleName, true)
+        } finally {
             running.set(false)
         }
     }

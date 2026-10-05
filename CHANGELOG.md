@@ -1,6 +1,31 @@
 # 更新日志
 
-格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循[语义化版本](https://semver.org/lang/zh-CN/)。
+
+## [未发布]
+
+把姊妹项目 JevGuide v1.3.1 那轮**应用审核修出的真问题**同步过来（两个项目同源，同样的病灶这里都有），
+外加两处本地小修。
+
+### 修复
+
+- **JSON 解析加深度上限**（64 层）：递归下降解析器遇到畸形/超深响应会抛 `StackOverflowError`，
+  它是 Error、`catch (Exception)` 接不住。超限停止下钻返回 null，「解析器永不抛」的纪律不变。
+- **响应体读取加上限**（新 `HttpRead`，512K 字符）：原来是 `readText()` 全量读 —— 响应体是外部输入，
+  等于把 OOM 的机会交给对方。
+- **判读线程统一收口**（`Analyzer.guarded`）：`running` 闸门原来没有 try/finally，上面两个问题一旦触发，
+  `busy()` 永远为真：自动模式静默不动，手动入口一直弹「上一次还在判读中」，只能杀进程恢复。
+  三者是连锁的：解析器收口 + 读上限 + 闸门兜底，缺一不可。
+- **群聊判定补「（3/9）」形式**：`Digest.isGroup` 只认「（8）」，不认「（3/9）」（群里只显示部分成员时的
+  标题形态），这种群会被当成单聊，Jev 拿到的「会话类型」就是错的。群名后缀正则同时**收口成一处**
+  （`Digest.kt` 的 `GROUP_SUFFIX`，`Contacts.normalize` 改为引用）。
+- **概率显示上限 100% + 小数点钉死 Locale**：接口偶尔给出 >1.0 的概率会显示「120%」；
+  `String.format` 不钉 Locale 在阿拉伯语等系统语言下会渲染成「0,48」。
+
+### 测试
+
+- 新增 `HttpReadTest`（4 个）、`JsonTest.deepNestingDoesNotBlowTheStack`、
+  群聊「（3/9）」用例 —— 单测 **35 → 41 个，全绿**（`LiveJevSmokeTest` 要密钥，默认跳过）。
 
 ## [1.0.2] - 2026-09-22
 
