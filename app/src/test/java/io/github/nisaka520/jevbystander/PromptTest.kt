@@ -11,12 +11,12 @@ class PromptTest {
     private val state = Json.write(mapOf("关系" to "同事", "待分析消息" to "在吗？"))
 
     @Test
-    fun requestIsValidJsonWithSevenQuestions() {
+    fun requestIsValidJsonWithSixQuestions() {
         val o = Json.obj(Json.parse(Prompt.requestJson(state, "jev-latest", "zh")))
         assertEquals("jev-latest", Json.str(o["model"]))
         val q = Json.obj(o["questions"])
         assertEquals(
-            listOf("intent", "urgency", "need_reply", "risk", "advice", "emotion", "reply_style").sorted(),
+            listOf("intent", "need_reply", "risk", "advice", "emotion", "reply_style").sorted(),
             q.keys.sorted()
         )
         assertNotNull(o["state"])
@@ -27,12 +27,10 @@ class PromptTest {
         for (lang in Prompt.LANGS) {
             val q = Json.obj(Json.at(Json.parse(Prompt.requestJson(state, "jev-latest", lang)), "questions"))
             assertEquals(10, Json.obj(Json.at(q["intent"], "criteria")).size)
-            assertEquals(4, Json.list(Json.at(q["urgency"], "criteria")).size)
             assertEquals(8, Json.obj(Json.at(q["advice"], "criteria")).size)
             assertEquals(9, Json.obj(Json.at(q["emotion"], "criteria")).size)
             assertEquals(11, Json.obj(Json.at(q["reply_style"], "criteria")).size)
             assertEquals("choice", Json.str(Json.at(q["emotion"], "type")))
-            assertEquals("score", Json.str(Json.at(q["urgency"], "type")))
             assertEquals("noul", Json.str(Json.at(q["risk"], "type")))
         }
     }
@@ -44,7 +42,6 @@ class PromptTest {
 
         val en = Json.obj(Json.at(Json.parse(Prompt.requestJson(state, "m", "en")), "questions"))
         assertTrue(Json.obj(Json.at(en["emotion"], "criteria")).containsKey("calm"))
-        assertTrue(Json.list(Json.at(en["urgency"], "criteria")).contains("extremely urgent"))
 
         // mix：英文提问 + 中文选项
         val mix = Json.obj(Json.at(Json.parse(Prompt.requestJson(state, "m", "mix")), "questions"))

@@ -68,13 +68,11 @@ class JsonTest {
         val body = """
             {"answers":{"intent":{"type":"choice","choice":"打招呼或闲聊",
             "probabilities":{"打招呼或闲聊":0.85,"其他":0.15}},
-            "urgency":{"type":"score","score":0.48},
             "need_reply":{"type":"noul","noul":0.65}}}
         """.trimIndent()
         val answers = Json.obj(Json.at(Json.parse(body), "answers"))
         assertEquals("打招呼或闲聊", Json.str(Json.at(answers["intent"], "choice")))
         assertEquals(0.85, Json.num(Json.at(answers["intent"], "probabilities.打招呼或闲聊"))!!, 1e-9)
-        assertEquals(0.48, Json.num(Json.at(answers["urgency"], "score"))!!, 1e-9)
         assertEquals(0.65, Json.num(Json.at(answers["need_reply"], "noul"))!!, 1e-9)
     }
 }

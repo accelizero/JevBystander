@@ -11,7 +11,6 @@ class VerdictParseTest {
     {"answers":{
       "intent":{"type":"choice","choice":"打招呼或闲聊",
         "probabilities":{"打招呼或闲聊":0.85,"询问信息或情况":0.10,"其他":0.05}},
-      "urgency":{"type":"score","score":0.48},
       "need_reply":{"type":"noul","noul":0.65},
       "risk":{"type":"noul","noul":0.09},
       "advice":{"type":"choice","choice":"共情或闲聊式回应即可",
@@ -27,7 +26,6 @@ class VerdictParseTest {
     {"answers":{
       "intent":{"type":"choice","choice":"greeting_smalltalk",
         "probabilities":{"greeting_smalltalk":0.85,"asking_information":0.10}},
-      "urgency":{"type":"score","score":0.48},
       "need_reply":{"type":"noul","noul":0.65},
       "risk":{"type":"noul","noul":0.09},
       "advice":{"type":"choice","choice":"respond_warmly","probabilities":{"respond_warmly":0.71}},
@@ -38,20 +36,18 @@ class VerdictParseTest {
     """.trimIndent()
 
     @Test
-    fun parsesChineseAnswersAndFormatsThreeLines() {
+    fun parsesChineseAnswersAndFormatsTwoToasts() {
         val v = Verdicts.parse(zhBody, "zh")!!
         assertEquals("打招呼或闲聊", v.intent)
         assertEquals(0.85, v.intentP, 1e-9)
         assertEquals(listOf("平静", "客套", "着急"), v.emotions.map { it.first })
         assertEquals(0.56, v.emotions[0].second, 1e-9)
-        assertEquals("不着急", v.urgencyWord())
         assertEquals(0.65, v.needReply!!, 1e-9)
         assertEquals("共情或闲聊式回应即可", v.advice)
 
         assertEquals(
             listOf(
                 "意图：打招呼或闲聊 85%\n情绪：平静 56% · 客套 42% · 着急 2%",
-                "着急：不着急 · 0.48/3",
                 "建议：正常交流 90%"
             ),
             v.lines(3)
@@ -86,14 +82,14 @@ class VerdictParseTest {
     }
 
     @Test
-    fun urgencyWordRoundsToTheFourGrids() {
-        fun word(score: Double): String =
-            Verdicts.parse("""{"answers":{"urgency":{"score":$score},"intent":{"choice":"其他"}}}""", "zh")!!.urgencyWord()
-        assertEquals("不着急", word(0.0))
-        assertEquals("不着急", word(0.48))
-        assertEquals("一般", word(1.2))
-        assertEquals("急", word(2.4))
-        assertEquals("非常急", word(3.0))
+    fun ignoresLegacyUrgencyAnswers() {
+        val urgencyOnly = """{"answers":{"urgency":{"score":0.48}}}"""
+        assertNull(Verdicts.parse(urgencyOnly, "zh"))
+
+        val legacyBody = """{"answers":{"urgency":{"score":0.48},"intent":{"choice":"其他"}}}"""
+        val verdict = Verdicts.parse(legacyBody, "zh")!!
+        assertEquals("其他", verdict.intent)
+        assertEquals(false, verdict.detail().lineSequence().any { it.startsWith("着急：") })
     }
 
     @Test

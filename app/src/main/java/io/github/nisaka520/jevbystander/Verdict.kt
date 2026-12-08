@@ -1,32 +1,17 @@
 package io.github.nisaka520.jevbystander
 
-/**
- * 一次判读的结果 + 固定 3 条 Toast 的排版（纯逻辑，可单测）。
- *
- * 结果排版与插件版 JevIntent 一致：
- *   ① 意图：打招呼或闲聊 85%
- *      情绪：平静 56% · 客套 42% · 着急 2%
- *   ② 着急：不着急 · 0.48/3
- *   ③ 建议：正常交流 90%
- */
+/** 判读结果，以及两条提示和首页详情的排版。 */
 data class Verdict(
     val intent: String,
     val intentP: Double,
     /** 情绪分布前 N 名（已按概率降序） */
     val emotions: List<Pair<String, Double>>,
-    val urgency: Double?,
     val style: String,
     val styleP: Double,
     val advice: String,
     val needReply: Double?,
     val risk: Double?
 ) {
-
-    fun urgencyWord(): String {
-        val u = urgency ?: return "—"
-        val idx = Math.round(u).toInt().coerceIn(0, Prompt.URGENCY.size - 1)
-        return Prompt.URGENCY[idx]
-    }
 
     /** ① 意图 + 情绪分布 */
     fun coreLine(emotionCount: Int): String {
@@ -37,11 +22,7 @@ data class Verdict(
         return head + "\n" + "情绪：" + tail
     }
 
-    /** ② 着急 */
-    fun urgencyLine(): String =
-        "着急：" + urgencyWord() + (urgency?.let { " · " + fmt(it) + "/3" } ?: "")
-
-    /** ③ 建议（姿态）—— 选项自带"建议"前缀，这里去掉免得重复 */
+    /** ② 建议（姿态）—— 选项自带"建议"前缀，这里去掉免得重复 */
     fun adviceLine(): String {
         val s = style.ifEmpty { advice }
         if (s.isEmpty()) return "建议：—"
@@ -49,12 +30,11 @@ data class Verdict(
         return "建议：" + clean + pct(styleP)
     }
 
-    fun lines(emotionCount: Int = 3): List<String> = listOf(coreLine(emotionCount), urgencyLine(), adviceLine())
+    fun lines(emotionCount: Int = 3): List<String> = listOf(coreLine(emotionCount), adviceLine())
 
     /** 设置页"最近一次结果"用：一条紧凑的多行文本 */
     fun detail(): String = buildString {
         append(coreLine(3)).append('\n')
-        append(urgencyLine()).append('\n')
         append(adviceLine()).append('\n')
         append("建议动作：").append(advice.ifEmpty { "—" })
         append(" ｜ 待回复：").append(needReply?.let { fmt(it) } ?: "—")
@@ -86,16 +66,14 @@ object Verdicts {
         val style = choiceOf(answers, "reply_style", lang)
         val advice = choiceOf(answers, "advice", lang).first
 
-        val urgency = Json.num(Json.at(answers["urgency"], "score"))
         val needReply = Json.num(Json.at(answers["need_reply"], "noul"))
         val risk = Json.num(Json.at(answers["risk"], "noul"))
 
-        if (intent.first.isEmpty() && emotions.isEmpty() && style.first.isEmpty() && urgency == null) return null
+        if (intent.first.isEmpty() && emotions.isEmpty() && style.first.isEmpty()) return null
 
         return Verdict(
             intent = intent.first, intentP = intent.second,
             emotions = emotions,
-            urgency = urgency,
             style = style.first, styleP = style.second,
             advice = advice,
             needReply = needReply,

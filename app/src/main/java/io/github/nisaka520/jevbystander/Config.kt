@@ -26,7 +26,9 @@ internal class Config(ctx: Context) {
         set(value) = preferences.edit().putString("api_key", value.trim()).apply()
 
     var lastVerdict: String
-        get() = preferences.getString("last_verdict", "").orEmpty()
+        get() = preferences.getString("last_verdict", "").orEmpty().lineSequence()
+            .filterNot { it.startsWith("着急：") }
+            .joinToString("\n")
         set(value) = preferences.edit().putString("last_verdict", value).apply()
 
     fun hasKey(): Boolean = apiKey.length >= MIN_KEY_LENGTH

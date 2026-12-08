@@ -1,14 +1,8 @@
 package io.github.nisaka520.jevbystander
 
 /**
- * 七个问题（一次请求发完）。
- *
- * 口径与插件版 JevIntent v1.8 **完全一致**：同一套 9 格情绪 / 10 类意图 / 4 档着急 /
- * 8 项建议 / 11 格回复姿态，连 instructions 都不改字 —— 这样两版数据可比，
- * 而且插件版踩过的坑（比如"别为 3 个情绪开 3 个问题"）这里不用再踩一遍。
- *
- * 语言变体来自实测（docs/实验-题目语言AB.md）：英文题目并不会更准，只是 top1 置信度更高、
- * 标签会漂（en 与 zh 只有 65% 的标签一致）。所以默认 zh，另外两档留给想复现实验的人。
+ * 一次提交意图、情绪、回复姿态、建议动作、回复意愿和风险的判读问题。
+ * 默认使用中文题目，英文变体用于复现题目语言实验。
  */
 object Prompt {
 
@@ -28,8 +22,6 @@ object Prompt {
         "建议调侃打趣", "建议正常交流", "建议礼貌客套", "建议肯定赞赏", "建议关心问候", "建议共情吐槽",
         "建议表达同情", "建议先安抚道歉", "建议先问清细节", "建议温和婉拒", "建议暂不回复"
     )
-    /** 着急 4 档（score 0~3） */
-    val URGENCY = listOf("不着急", "一般", "急", "非常急")
 
     /** 英文键 ↔ 中文标签（en 变体用；解析时再映射回中文，保证下游只有一套口径） */
     val EN_OF: Map<String, List<String>> = mapOf(
@@ -50,7 +42,6 @@ object Prompt {
 
     private val ZH_INSTR = mapOf(
         "intent" to "结合「关系」「对方性别」和「最近对话」上下文，判断【待分析消息】真实的意图是什么？关系会显著改变意图解读，务必先考虑关系。",
-        "urgency" to "结合关系和上下文，这条消息有多着急？0=不着急，1=一般，2=急，3=非常急。",
         "need_reply" to "结合关系和上下文，对方是否在等我方回复？",
         "risk" to "结合双方关系，判断【待分析消息】对「我」的实际风险有多大：会不会被骗钱、被盗号、泄露隐私或惹上法律麻烦、人情麻烦？（关系亲近且金额很小 → 风险低；陌生人/网友索要钱财、验证码、点链接 → 风险高）",
         "advice" to "结合双方关系和上下文，最合适的应对动作是哪一个？",
@@ -60,7 +51,6 @@ object Prompt {
 
     private val EN_INSTR = mapOf(
         "intent" to "Considering the relationship, the sender's gender, and the recent conversation, what is the true intent behind the MESSAGE TO ANALYZE? The relationship strongly changes how an intent should be read, so weigh it first.",
-        "urgency" to "Considering the relationship and the conversation, how urgent is this message? 0=not urgent, 1=normal, 2=urgent, 3=extremely urgent.",
         "need_reply" to "Considering the relationship and the conversation, is the other person waiting for a reply from me?",
         "risk" to "Considering the relationship between us, how much real risk does the MESSAGE TO ANALYZE carry for me: being scammed out of money, account takeover, privacy leaks, legal trouble, or awkward obligations? (Close relationship and tiny amount = low risk; a stranger asking for money, a verification code, or a link = high risk.)",
         "advice" to "Considering the relationship and the conversation, which action is the most appropriate response?",
@@ -97,40 +87,33 @@ object Prompt {
         sb.append(",\"criteria\":").append(criteria("intent", INTENTS, lang))
         sb.append("},")
 
-        // 2) 着急（score 0~3）—— ⚠ 这段 instructions 与插件版逐字相同，改了等于换量尺
-        sb.append(Json.quote("urgency")).append(":{")
-        sb.append("\"type\":\"score\",")
-        sb.append("\"instructions\":").append(Json.quote(instr("urgency", lang)))
-        sb.append(",\"criteria\":").append(scoreCriteria(lang))
-        sb.append("},")
-
-        // 3) 是否等回复（noul）
+        // 2) 是否等回复（noul）
         sb.append(Json.quote("need_reply")).append(":{")
         sb.append("\"type\":\"noul\",")
         sb.append("\"instructions\":").append(Json.quote(instr("need_reply", lang)))
         sb.append("},")
 
-        // 4) 风险（noul）
+        // 3) 风险（noul）
         sb.append(Json.quote("risk")).append(":{")
         sb.append("\"type\":\"noul\",")
         sb.append("\"instructions\":").append(Json.quote(instr("risk", lang)))
         sb.append("},")
 
-        // 5) 建议（choice）
+        // 4) 建议（choice）
         sb.append(Json.quote("advice")).append(":{")
         sb.append("\"type\":\"choice\",")
         sb.append("\"instructions\":").append(Json.quote(instr("advice", lang)))
         sb.append(",\"criteria\":").append(criteria("advice", ADVICES, lang))
         sb.append("},")
 
-        // 6) 情绪（choice 9 格；probabilities 是完整分布，取前 N 名即可，别开多个问题）
+        // 5) 情绪（choice 9 格；probabilities 是完整分布，取前 N 名即可，别开多个问题）
         sb.append(Json.quote("emotion")).append(":{")
         sb.append("\"type\":\"choice\",")
         sb.append("\"instructions\":").append(Json.quote(instr("emotion", lang)))
         sb.append(",\"criteria\":").append(criteria("emotion", EMOTIONS, lang))
         sb.append("},")
 
-        // 7) 回复姿态（choice 11 格；只判姿态不生成措辞）
+        // 6) 回复姿态（choice 11 格；只判姿态不生成措辞）
         sb.append(Json.quote("reply_style")).append(":{")
         sb.append("\"type\":\"choice\",")
         sb.append("\"instructions\":").append(Json.quote(instr("reply_style", lang)))
@@ -148,10 +131,5 @@ object Prompt {
     private fun criteria(name: String, zh: List<String>, lang: String): String {
         val keys = if (lang == "en") EN_OF[name] ?: zh else zh
         return keys.joinToString(",", "{", "}") { Json.quote(it) + ":" + Json.quote(it) }
-    }
-
-    private fun scoreCriteria(lang: String): String {
-        val keys = if (lang == "en") listOf("not urgent", "normal", "urgent", "extremely urgent") else URGENCY
-        return keys.joinToString(",", "[", "]") { Json.quote(it) }
     }
 }
