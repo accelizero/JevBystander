@@ -14,12 +14,15 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.IBinder
+import android.os.Looper
 import android.provider.MediaStore
 
 /** Watches newly published screenshots while the user has enabled listening. */
 class ScreenshotWatchService : Service() {
     private data class Screenshot(val uri: Uri, val capturedAt: Long)
 
+    private val main = Handler(Looper.getMainLooper())
+    private val resultPopup = ResultPopup(this)
     private val thread = HandlerThread("jev-screenshot")
     private lateinit var worker: Handler
     private var reader: ScreenshotOcr? = null
@@ -51,7 +54,7 @@ class ScreenshotWatchService : Service() {
         if (!ScreenshotAccess.canReadNewImages(this) ||
             !ScreenshotAccess.canCheckForegroundApp(this)
         ) {
-            Toast3.toast(this, "截图监听需要照片读取和使用情况访问权限", true)
+            StatusToast.show(this, "截图监听需要照片读取和使用情况访问权限", true)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -74,6 +77,7 @@ class ScreenshotWatchService : Service() {
 
     override fun onDestroy() {
         stopped = true
+        resultPopup.dismiss()
         updateState(false)
         if (observing) {
             contentResolver.unregisterContentObserver(observer)
@@ -96,7 +100,7 @@ class ScreenshotWatchService : Service() {
         try {
             scanNewScreenshots()
         } catch (_: SecurityException) {
-            Toast3.toast(this, "截图监听权限已变更，请在旁观者重新开启", true)
+            StatusToast.show(this, "截图监听权限已变更，请在旁观者重新开启", true)
             stopSelf()
         } catch (e: Exception) {
             AppLog.add("读取截图相册失败：${e.javaClass.simpleName}")
@@ -127,17 +131,21 @@ class ScreenshotWatchService : Service() {
                 ocr.read(contentResolver, image.uri)
             } catch (e: Exception) {
                 AppLog.add("截图 OCR 失败：${e.javaClass.simpleName}")
-                Toast3.toast(this, "截图识别失败，可重新截取微信单聊页", true)
+                StatusToast.show(this, "截图识别失败，可重新截取微信单聊页", true)
                 continue
             }
             if (stopped) return
             if (digest == null) {
                 AppLog.add("截图 OCR：未找到可判读的微信单聊")
-                Toast3.toast(this, "未识别出对方消息，请关闭键盘并截取完整微信单聊页", true)
+                StatusToast.show(this, "未识别出对方消息，请关闭键盘并截取完整微信单聊页", true)
                 continue
             }
             AppLog.add("截图 OCR 完成：共 ${digest.msgs.size} 条消息")
-            Analyzer.run(applicationContext, digest)
+            Analyzer.run(applicationContext, digest) { result ->
+                main.post {
+                    if (!stopped) resultPopup.show(result)
+                }
+            }
             scheduleScan()
             return
         }

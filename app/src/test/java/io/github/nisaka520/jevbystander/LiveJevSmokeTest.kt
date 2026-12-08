@@ -7,7 +7,7 @@ import org.junit.Test
 
 /**
  * 端到端冒烟：真的打一次 api.typesafe.ai，把「截图文字 → 拼 state →
- * 构造 6 题请求 → 真接口 → 解析答案 → 2 条提示」整条链走通。
+ * 构造 7 题请求 → 真接口 → 解析答案 → 完整结果」整条链走通。
  *
  * 默认**跳过**（不设密钥就不会偷偷发请求）；要跑就：
  *   PowerShell:  $env:JEV_KEY='apikey_…';  ./gradlew testDebugUnitTest --tests '*LiveJevSmokeTest*'
@@ -16,7 +16,7 @@ import org.junit.Test
 class LiveJevSmokeTest {
 
     @Test
-    fun realEndpointProducesTwoToasts() {
+    fun realEndpointProducesACompleteResult() {
         val key = System.getenv("JEV_KEY").orEmpty()
         assumeTrue("没有设置 JEV_KEY，跳过真接口测试", key.length >= 20)
 
@@ -41,16 +41,14 @@ class LiveJevSmokeTest {
             is JevResult.Ok -> {
                 val v = Verdicts.parse(result.body, "zh", 3)
                 assertNotNull("解析不出结果，原始响应：" + result.body.take(300), v)
-                val lines = v!!.lines(3)
+                val detail = v!!.detail()
+                println(detail)
 
-                println("=== 真接口返回的 2 条 ===")
-                lines.forEach { println(it) }
-                println("--- 详情：" + v.detail().replace("\n", " ｜ "))
-
-                assertTrue(lines.size == 2)
-                assertTrue("第 1 条应以「意图：」开头，实际：" + lines[0], lines[0].startsWith("意图："))
-                assertTrue("第 1 条应含「情绪：」，实际：" + lines[0], lines[0].contains("情绪："))
-                assertTrue("第 2 条应以「建议：」开头，实际：" + lines[1], lines[1].startsWith("建议："))
+                assertTrue("缺少意图：$detail", detail.lineSequence().any { it.startsWith("意图：") })
+                assertTrue("缺少情绪：$detail", detail.lineSequence().any { it.startsWith("情绪：") })
+                assertTrue("缺少建议：$detail", detail.lineSequence().any { it.startsWith("建议：") })
+                assertTrue("着急分应在 0~3", v.urgency != null && v.urgency in 0.0..3.0)
+                assertTrue("缺少着急程度：$detail", detail.lineSequence().any { it.startsWith("着急程度：") })
             }
         }
     }

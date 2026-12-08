@@ -1,11 +1,12 @@
 package io.github.nisaka520.jevbystander
 
-/** 判读结果，以及两条提示和首页详情的排版。 */
+/** 一次判读的完整结果，供结果卡片和首页共用。 */
 data class Verdict(
     val intent: String,
     val intentP: Double,
     /** 情绪分布前 N 名（已按概率降序） */
     val emotions: List<Pair<String, Double>>,
+    val urgency: Double?,
     val style: String,
     val styleP: Double,
     val advice: String,
@@ -13,7 +14,13 @@ data class Verdict(
     val risk: Double?
 ) {
 
-    /** ① 意图 + 情绪分布 */
+    fun urgencyWord(): String {
+        val u = urgency ?: return "—"
+        val idx = Math.round(u).toInt().coerceIn(0, Prompt.URGENCY.size - 1)
+        return Prompt.URGENCY[idx]
+    }
+
+    /** 意图与情绪分布 */
     fun coreLine(emotionCount: Int): String {
         val head = "意图：" + (intent.ifEmpty { "—" }) + if (intent.isEmpty()) "" else pct(intentP)
         val emo = emotions.take(emotionCount.coerceAtLeast(1))
@@ -22,7 +29,7 @@ data class Verdict(
         return head + "\n" + "情绪：" + tail
     }
 
-    /** ② 建议（姿态）—— 选项自带"建议"前缀，这里去掉免得重复 */
+    /** 去掉回复姿态自带的「建议」前缀。 */
     fun adviceLine(): String {
         val s = style.ifEmpty { advice }
         if (s.isEmpty()) return "建议：—"
@@ -30,14 +37,13 @@ data class Verdict(
         return "建议：" + clean + pct(styleP)
     }
 
-    fun lines(emotionCount: Int = 3): List<String> = listOf(coreLine(emotionCount), adviceLine())
-
-    /** 设置页"最近一次结果"用：一条紧凑的多行文本 */
-    fun detail(): String = buildString {
-        append(coreLine(3)).append('\n')
-        append(adviceLine()).append('\n')
-        append("建议动作：").append(advice.ifEmpty { "—" })
-        append(" ｜ 待回复：").append(needReply?.let { fmt(it) } ?: "—")
+    fun detail(emotionCount: Int = 3): String = buildString {
+        append(coreLine(emotionCount)).append('\n')
+        append("着急程度：").append(urgencyWord())
+        urgency?.let { append(" · ").append(fmt(it)).append("/3") }
+        append('\n').append(adviceLine()).append('\n')
+        append("建议动作：").append(advice.ifEmpty { "—" }).append('\n')
+        append("待回复：").append(needReply?.let { fmt(it) } ?: "—")
         append(" ｜ 风险：").append(risk?.let { fmt(it) } ?: "—")
     }
 
@@ -66,14 +72,16 @@ object Verdicts {
         val style = choiceOf(answers, "reply_style", lang)
         val advice = choiceOf(answers, "advice", lang).first
 
+        val urgency = Json.num(Json.at(answers["urgency"], "score"))
         val needReply = Json.num(Json.at(answers["need_reply"], "noul"))
         val risk = Json.num(Json.at(answers["risk"], "noul"))
 
-        if (intent.first.isEmpty() && emotions.isEmpty() && style.first.isEmpty()) return null
+        if (intent.first.isEmpty() && emotions.isEmpty() && style.first.isEmpty() && urgency == null) return null
 
         return Verdict(
             intent = intent.first, intentP = intent.second,
             emotions = emotions,
+            urgency = urgency,
             style = style.first, styleP = style.second,
             advice = advice,
             needReply = needReply,

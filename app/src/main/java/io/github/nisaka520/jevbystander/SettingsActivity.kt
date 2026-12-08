@@ -152,7 +152,7 @@ class SettingsActivity : Activity() {
         dialog.show()
     }
 
-    private fun startListening(askNotifications: Boolean = true) {
+    private fun startListening(askNotifications: Boolean = true, askOverlay: Boolean = true) {
         if (!cfg.hasKey()) {
             editKey(startAfterSave = true)
             return
@@ -178,14 +178,32 @@ class SettingsActivity : Activity() {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
             return
         }
+        if (askOverlay && !Settings.canDrawOverlays(this)) {
+            AlertDialog.Builder(this)
+                .setTitle("在微信里显示判读结果")
+                .setMessage("要在微信里一次看完判读结果，请在系统设置中允许「旁观者」显示在其他应用上层。")
+                .setNegativeButton("仅在应用内查看") { _, _ ->
+                    startListening(askNotifications = false, askOverlay = false)
+                }
+                .setPositiveButton("打开系统设置") { _, _ ->
+                    openOverlaySettings()
+                }
+                .show()
+            return
+        }
         startForegroundService(watchIntent())
+    }
+
+    private fun openOverlaySettings() {
+        val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+        openSettings(intent, REQUEST_OVERLAY)
     }
 
     private fun openSettings(intent: Intent, requestCode: Int? = null) {
         try {
             if (requestCode == null) startActivity(intent) else startActivityForResult(intent, requestCode)
         } catch (_: ActivityNotFoundException) {
-            Toast3.toast(this, "无法打开此页面", true)
+            StatusToast.show(this, "无法打开此页面", true)
         }
     }
 
@@ -195,7 +213,7 @@ class SettingsActivity : Activity() {
             REQUEST_IMAGES -> if (ScreenshotAccess.canReadNewImages(this)) {
                 startListening()
             } else {
-                Toast3.toast(this, "需要允许访问所有照片，才能发现新截图。", true)
+                StatusToast.show(this, "需要允许访问所有照片，才能发现新截图。", true)
             }
             REQUEST_NOTIFICATIONS -> startListening(askNotifications = false)
         }
@@ -203,7 +221,10 @@ class SettingsActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_USAGE && ScreenshotAccess.canCheckForegroundApp(this)) startListening()
+        when (requestCode) {
+            REQUEST_USAGE -> if (ScreenshotAccess.canCheckForegroundApp(this)) startListening()
+            REQUEST_OVERLAY -> startListening(askNotifications = false, askOverlay = false)
+        }
     }
 
     private fun watchIntent() = Intent(this, ScreenshotWatchService::class.java)
@@ -226,5 +247,6 @@ class SettingsActivity : Activity() {
         private const val REQUEST_IMAGES = 1
         private const val REQUEST_USAGE = 2
         private const val REQUEST_NOTIFICATIONS = 3
+        private const val REQUEST_OVERLAY = 4
     }
 }

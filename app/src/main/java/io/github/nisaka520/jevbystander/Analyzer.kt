@@ -10,11 +10,11 @@ object Analyzer {
     private val pool = Executors.newSingleThreadExecutor { task -> Thread(task, "jev-analyze") }
     private val running = AtomicBoolean(false)
 
-    fun run(ctx: Context, digest: Digest) {
+    fun run(ctx: Context, digest: Digest, onResult: (String) -> Unit) {
         val cfg = Config(ctx)
         val apiKey = cfg.apiKey
         if (apiKey.length < Config.MIN_KEY_LENGTH) {
-            Toast3.toast(ctx, "请先在旁观者中设置 Jev 密钥", true)
+            StatusToast.show(ctx, "请先在旁观者中设置 Jev 密钥", true)
             return
         }
         val state = digest.state()
@@ -27,23 +27,24 @@ object Analyzer {
                 when (val result = JevHttp.analyze(apiKey, body)) {
                     is JevResult.Err -> {
                         AppLog.add("Jev 判读失败")
-                        Toast3.toast(ctx, result.message, true)
+                        StatusToast.show(ctx, result.message, true)
                     }
                     is JevResult.Ok -> {
                         val verdict = Verdicts.parse(result.body, LANGUAGE, EMOTION_COUNT)
                         if (verdict == null) {
-                            Toast3.toast(ctx, "Jev 未返回可用结果，请重新截图", true)
+                            StatusToast.show(ctx, "Jev 未返回可用结果，请重新截图", true)
                         } else {
-                            cfg.lastVerdict = verdict.detail()
+                            val resultText = verdict.detail(EMOTION_COUNT)
+                            cfg.lastVerdict = resultText
                             AppLog.add("判读完成（${System.currentTimeMillis() - startedAt}ms）")
-                            Toast3.showLines(ctx, verdict.lines(EMOTION_COUNT))
+                            onResult(resultText)
                         }
                     }
                 }
             } catch (failure: Throwable) {
                 // Malformed responses can also throw errors from the JSON parser.
                 AppLog.add("判读异常：${failure.javaClass.simpleName}")
-                Toast3.toast(ctx, "判读出错，请重新截图", true)
+                StatusToast.show(ctx, "判读出错，请重新截图", true)
             } finally {
                 running.set(false)
             }
