@@ -5,9 +5,8 @@
     <color name="brand">#FF6FD3C7</color>
     <color name="text">#FFE8ECF1</color>
     <color name="text_dim">#FF97A3B4</color>
-    <color name="warn">#FFE5A25E</color>
 
-    <style name="AppTheme" parent="android:Theme.Material">
+    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
         <item name="android:colorPrimary">@color/card</item>
         <item name="android:colorPrimaryDark">@color/bg</item>
         <item name="android:colorAccent">@color/brand</item>

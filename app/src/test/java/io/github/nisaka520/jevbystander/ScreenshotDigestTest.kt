@@ -18,6 +18,23 @@ class ScreenshotDigestTest {
         assertEquals(question.text, result?.latestPeerMessage()?.text)
     }
 
+    @Test fun sendsTheDefaultRelationshipAndThreeMessagesBeforeTheLatestPeerMessage() {
+        val digest = Digest("测试联系人", listOf(
+            ScreenMsg(false, "周五有空吗"),
+            ScreenMsg(true, "下午可以"),
+            ScreenMsg(false, "我们在咖啡店见"),
+            ScreenMsg(true, "没问题"),
+            ScreenMsg(false, "我到了"),
+            ScreenMsg(true, "我马上来")
+        ))
+        val state = Json.obj(Json.parse(digest.state()))
+        assertEquals("普通朋友", state["关系"])
+        assertEquals("未知", state["对方性别"])
+        assertEquals("单聊", state["会话类型"])
+        assertEquals(listOf("我：下午可以", "对方：我们在咖啡店见", "我：没问题"), state["最近对话"])
+        assertEquals("我到了", state["待分析消息"])
+    }
+
     @Test fun keepsWrappedPeerTextInOneMessage() {
         val continued = RawLine("我们在咖啡店见", 165, 507, 485, 555)
         val nextBubble = question.copy(text = "你觉得呢", top = 640, bottom = 680)

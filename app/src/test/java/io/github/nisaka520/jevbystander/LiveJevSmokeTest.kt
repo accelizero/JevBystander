@@ -6,7 +6,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 /**
- * 端到端冒烟：真的打一次 api.typesafe.ai，把「抓屏 → 关系匹配 → 拼 state →
+ * 端到端冒烟：真的打一次 api.typesafe.ai，把「截图文字 → 拼 state →
  * 构造 7 题请求 → 真接口 → 解析答案 → 3 条提示」整条链走通。
  *
  * 默认**跳过**（不设密钥就不会偷偷发请求）；要跑就：
@@ -20,21 +20,20 @@ class LiveJevSmokeTest {
         val key = System.getenv("JEV_KEY").orEmpty()
         assumeTrue("没有设置 JEV_KEY，跳过真接口测试", key.length >= 20)
 
-        // 一个典型的微信单聊屏
-        val digest = DigestBuilder.build(
+        val digest = ScreenshotDigest.build(
             listOf(
-                RawLine("张伟", 40, 60, 260, 130),
-                RawLine("这个报表周五要交", 40, 420, 560, 500),
-                RawLine("好的", 700, 540, 1040, 620),
-                RawLine("你那边进度怎么样了？", 40, 660, 700, 740)
+                RawLine("测试联系人", 440, 150, 640, 195),
+                RawLine("这个报表周五要交", 164, 440, 465, 491),
+                RawLine("我一会儿发给你", 575, 600, 900, 650),
+                RawLine("你那边进度怎么样了？", 164, 735, 505, 780)
             ),
-            screenW = 1080, screenH = 2400
+            width = 1080, height = 2400
         )
-        val contact = Contact(listOf("张伟", "伟哥"), "同事", "男", "市场部")
-        val state = digest.state(contact, maxCtx = 3)
+        assertNotNull(digest)
+        val state = digest!!.state()
         assertTrue("state 不该为空", state.isNotEmpty())
 
-        val body = Prompt.requestJson(state, Prompt.MODELS[0], "zh")
+        val body = Prompt.requestJson(state, Prompt.DEFAULT_MODEL, "zh")
         val result = JevHttp.analyze(key, body, timeoutMs = 40000)
 
         when (result) {

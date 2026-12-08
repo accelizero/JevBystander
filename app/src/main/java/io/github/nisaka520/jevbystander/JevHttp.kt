@@ -14,8 +14,7 @@ sealed class JevResult {
 /**
  * 唯一的网络出口：POST https://api.typesafe.ai/v1/systemone
  *
- * 用 HttpURLConnection 而不是 OkHttp/Retrofit —— 整包运行期零第三方依赖，
- * 无障碍服务这种常驻进程里少带一个库就少一份自己控制不了的东西。
+ * 使用平台提供的 HTTPS 连接。
  */
 object JevHttp {
 
@@ -23,21 +22,6 @@ object JevHttp {
 
     fun analyze(apiKey: String, requestBody: String, timeoutMs: Int = 25000): JevResult =
         post(apiKey, requestBody, timeoutMs)
-
-    /** 设置页"测试密钥"用：一条极小的请求，只验证密钥与连通性 */
-    fun test(apiKey: String): JevResult {
-        val state = Json.write(
-            mapOf(
-                "关系" to "普通朋友",
-                "对方性别" to "未知",
-                "会话类型" to "单聊",
-                "最近对话" to emptyList<String>(),
-                "待分析消息" to "在吗？"
-            )
-        )
-        val body = Prompt.requestJson(state, Prompt.MODELS[0], "zh")
-        return post(apiKey, body, 20000)
-    }
 
     private fun post(apiKey: String, body: String, timeoutMs: Int): JevResult {
         var conn: HttpURLConnection? = null

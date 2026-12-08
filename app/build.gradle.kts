@@ -9,10 +9,10 @@ android {
 
     defaultConfig {
         applicationId = "io.github.nisaka520.jevbystander"
-        minSdk = 26
+        minSdk = 29
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.0.5"
+        versionCode = 7
+        versionName = "1.0.6"
     }
 
     /**
@@ -49,10 +49,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-
-    buildFeatures {
-        buildConfig = true
-    }
 
     packaging {
         resources.excludes += setOf("META-INF/*.kotlin_module")

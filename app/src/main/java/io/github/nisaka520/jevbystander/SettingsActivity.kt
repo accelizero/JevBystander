@@ -2,438 +2,229 @@ package io.github.nisaka520.jevbystander
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.ActivityNotFoundException
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
-import android.graphics.Color
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
-import android.util.TypedValue
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.widget.ArrayAdapter
+import android.view.WindowInsets
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Spinner
-import android.widget.Switch
 import android.widget.TextView
 
-/**
- * 设置页。整页用代码搭（零 AndroidX、无 XML 布局）——
- * 这个 App 只有这一屏界面，为此引一整套 UI 库不值得。
- *
- * 页面结构：状态 → 接口密钥 → 关系（联系人表）→ 判读设置 → 维护（日志）。
- */
 class SettingsActivity : Activity() {
-
     private lateinit var cfg: Config
-    private lateinit var page: LinearLayout
-    private lateinit var statusText: TextView
-    private lateinit var lastText: TextView
-    private lateinit var logText: TextView
+    private lateinit var status: TextView
+    private lateinit var toggle: Button
+    private lateinit var result: TextView
+    private lateinit var keyButton: Button
+
+    private val preferencesChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> refresh() }
+    private val watcherChanged = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = refresh()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         cfg = Config(this)
-        page = LinearLayout(this).apply {
+        val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(16), dp(20), dp(16), dp(28))
-            setBackgroundColor(color(R.color.bg))
+            setPadding(dp(24), dp(24), dp(24), dp(24))
         }
-        val scroll = ScrollView(this).apply { addView(page) }
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(getColor(R.color.bg))
+            addView(page)
+        }
+        if (Build.VERSION.SDK_INT >= 35) {
+            scroll.setOnApplyWindowInsetsListener { view, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                insets
+            }
+        }
         setContentView(scroll)
-        buildStatic()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            try {
-                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-            } catch (_: Exception) {
+
+        page.addView(label(getString(R.string.app_name), 30, bold = true))
+        page.addView(label("在微信单聊页关闭键盘，用系统截屏即可判读。", 16, R.color.text_dim), row(8))
+        page.addView(label("图片在本机识别，聊天文字交给 Jev 判读。", 14, R.color.text_dim), row(6))
+
+        status = label("", 16, bold = true)
+        page.addView(status, row(24))
+        toggle = Button(this).apply {
+            isAllCaps = false
+            setOnClickListener {
+                if (ScreenshotWatchService.active) stopService(watchIntent()) else startListening()
             }
         }
+        page.addView(toggle, row(4))
+
+        page.addView(label("最近一次结果", 19, bold = true), row(24))
+        result = label("", 16).apply {
+            setTextIsSelectable(true)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = GradientDrawable().apply {
+                setColor(getColor(R.color.card))
+                cornerRadius = dp(12).toFloat()
+            }
+        }
+        page.addView(result, row(10))
+
+        keyButton = Button(this, null, android.R.attr.borderlessButtonStyle).apply {
+            isAllCaps = false
+            setTextColor(getColor(R.color.brand))
+            setOnClickListener { editKey() }
+        }
+        page.addView(keyButton, row(12))
+        refresh()
     }
 
-    override fun onResume() {
-        super.onResume()
-        refreshDynamic()
+    override fun onStart() {
+        super.onStart()
+        val changes = IntentFilter(ScreenshotWatchService.ACTION_STATE_CHANGED)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(watcherChanged, changes, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(watcherChanged, changes)
+        }
+        cfg.preferences.registerOnSharedPreferenceChangeListener(preferencesChanged)
+        refresh()
     }
 
-    // ────────────────────────── 页面
+    override fun onStop() {
+        cfg.preferences.unregisterOnSharedPreferenceChangeListener(preferencesChanged)
+        unregisterReceiver(watcherChanged)
+        super.onStop()
+    }
 
-    private fun buildStatic() {
-        title("旁观者")
-        sub("判读微信聊天的意图、情绪、紧急度和应对建议。")
+    private fun refresh() {
+        val active = ScreenshotWatchService.active
+        status.text = if (active) "截图监听已开启" else "截图监听已关闭"
+        toggle.text = if (active) "停止截图监听" else "开启截图监听"
+        val latest = cfg.lastVerdict.ifEmpty { "完成一次微信截图判读后，结果会显示在这里。" }
+        if (result.text.toString() != latest) result.text = latest
+        keyButton.text = if (cfg.hasKey()) "更换 Jev 密钥" else "设置 Jev 密钥"
+    }
 
-        // 状态
-        section("状态")
-        statusText = body("")
-        lastText = body("")
-
-        section("微信截图自动判读")
-        sub("开启后，回到微信单聊页，关闭键盘并用系统截屏。旁观者在本机识别新截图，把识别出的聊天文字交给 Jev。截图受系统保护时，无法从截屏取得这页文字。")
-        button("授权并开始截图监听") { startScreenshotWatch() }
-        button("停止截图监听") {
-            stopService(Intent(this, ScreenshotWatchService::class.java))
-            statusText.postDelayed({ refreshDynamic() }, 300)
+    private fun editKey(startAfterSave: Boolean = false) {
+        val entry = EditText(this).apply {
+            hint = "粘贴 Jev API 密钥"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
         }
-        sub("可选：授权截图文件夹后，Jev 判读成功会永久删除对应截图。识别或判读失败的截图会保留。")
-        button("授权文件夹并开启处理后删除") {
-            startActivityForResult(ScreenshotCleanup.folderPicker(), REQUEST_SCREENSHOT_CLEANUP)
+        val field = FrameLayout(this).apply {
+            setPadding(dp(24), dp(6), dp(24), 0)
+            addView(entry)
         }
-        button("关闭处理后删除") {
-            ScreenshotCleanup.disable(this)
-            refreshDynamic()
-        }
-
-        section("无障碍读屏")
-        button("打开无障碍设置") {
-            try {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            } catch (e: Exception) {
-                AppLog.add("打不开无障碍设置：${e.message}")
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Jev 密钥")
+            .setView(field)
+            .setNegativeButton("取消", null)
+            .setNeutralButton("获取密钥", null)
+            .setPositiveButton("保存", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
+                openSettings(Intent(Intent.ACTION_VIEW, Uri.parse("https://console.typesafe.ai/api-keys")))
             }
-        }
-        button("立即判读一次") {
-            val svc = WatchService.instance
-            if (svc == null) {
-                toast("无障碍服务没在运行")
-            } else {
-                svc.analyzeNow(true)
-            }
-        }
-
-        // 密钥
-        section("接口密钥")
-        sub("填自己的 TypeSafe/Jev 密钥（apikey_… 开头，约 100 字符）。没有的话：console.typesafe.ai 用 Google 或邮箱验证码登录 → API Keys → 新建，复制过来贴上。")
-        val key = edit(cfg.apiKey, "apikey_…（只存在本机）", password = true)
-        button("保存密钥") {
-            cfg.apiKey = key.text.toString().trim()
-            toast(if (cfg.hasKey()) "已保存（${cfg.apiKey.length} 字符）" else "太短了，密钥一般 100 字符左右")
-            refreshDynamic()
-        }
-        button("测试密钥") {
-            val k = key.text.toString().trim()
-            if (k.length < 20) {
-                toast("先填密钥")
-                return@button
-            }
-            cfg.apiKey = k
-            toast("正在测试…")
-            Thread {
-                val r = JevHttp.test(k)
-                runOnUiThread {
-                    when (r) {
-                        is JevResult.Ok -> {
-                            AppLog.add("密钥测试成功")
-                            toast("密钥可用 ✓")
-                        }
-                        is JevResult.Err -> {
-                            AppLog.add("密钥测试失败：${r.message}")
-                            toast("失败：" + r.message, true)
-                        }
-                    }
-                    refreshDynamic()
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val key = entry.text.toString().trim()
+                if (key.length < Config.MIN_KEY_LENGTH) {
+                    entry.error = "请粘贴完整的 Jev 密钥"
+                } else {
+                    cfg.apiKey = key
+                    dialog.dismiss()
+                    if (startAfterSave) startListening()
                 }
-            }.start()
-        }
-
-        // 关系
-        section("关系（联系人表）")
-        sub(
-            "一行一个，格式：名字,别名,别名=关系/性别/备注\n" +
-                "例：妈妈,妈,老妈=家人/女/生日三月\n" +
-                "例：张伟,伟哥,老张=同事/男/市场部\n" +
-                "判定时用会话标题（或昵称）去匹配，命中最长的别名生效；匹配不到就当「普通朋友/未知」。\n" +
-                "关系档位：" + Contacts.RELATIONS.joinToString("、")
-        )
-        val rel = edit(
-            cfg.contacts().joinToString("\n") { Contacts.formatLine(it) },
-            "名字,别名=关系/性别/备注",
-            multiline = true
-        )
-        button("保存联系人表") {
-            val list = rel.text.toString().split('\n').mapNotNull { Contacts.parseLine(it) }
-            cfg.saveContacts(list)
-            toast("已保存 ${list.size} 位联系人")
-            AppLog.add("联系人表已更新：${list.size} 条")
-            rel.setText(list.joinToString("\n") { Contacts.formatLine(it) })
-        }
-
-        // 判读设置
-        section("判读设置")
-        spinner("题目语言", Prompt.LANG_LABELS, Prompt.LANGS.indexOf(cfg.lang).coerceAtLeast(0)) {
-            cfg.lang = Prompt.LANGS[it]
-            toast("题目语言 → " + cfg.lang)
-        }
-        spinner("模型", Prompt.MODELS, Prompt.MODELS.indexOf(cfg.model).coerceAtLeast(0)) {
-            cfg.model = Prompt.MODELS[it]
-        }
-        spinner("情绪显示条数", listOf("1 条", "3 条", "5 条"), listOf(1, 3, 5).indexOf(cfg.emotionTop).coerceAtLeast(0)) {
-            cfg.emotionTop = listOf(1, 3, 5)[it]
-        }
-        spinner(
-            "上下文句数", listOf("0", "1", "2", "3", "5", "7", "10"),
-            listOf(0, 1, 2, 3, 5, 7, 10).indexOf(cfg.contextN).coerceAtLeast(0)
-        ) { cfg.contextN = listOf(0, 1, 2, 3, 5, 7, 10)[it] }
-        spinner("结果提示时长", listOf("短 · 约 2 秒", "长 · 约 3.5 秒"), if (cfg.longResultToast) 1 else 0) {
-            cfg.longResultToast = it == 1
-        }
-        val toastGaps = listOf(1200, 2000, 3000, 4000, 5000, 6000)
-        spinner("提示之间的最短间隔", toastGaps.map { "$it ms" },
-            toastGaps.indexOf(cfg.toastGapMs).coerceAtLeast(0)) { cfg.toastGapMs = toastGaps[it] }
-        switchRow("分析中先弹一条「Jev 分析中…」（关掉就只剩 3 条）", cfg.showAnalyzing) { cfg.showAnalyzing = it }
-        switchRow("自动判读（检测到对方新消息就分析，默认关）", cfg.autoAnalyze) { cfg.autoAnalyze = it }
-        spinner(
-            "自动判读防抖", listOf("600ms", "1200ms", "2000ms"),
-            listOf(600, 1200, 2000).indexOf(cfg.autoDebounceMs).coerceAtLeast(0)
-        ) { cfg.autoDebounceMs = listOf(600, 1200, 2000)[it] }
-        switchRow("尝试把「引用块 + 正文」合成一条（启发式，可能误合并）", cfg.linkQuotes) { cfg.linkQuotes = it }
-        switchRow("服务运行时挂一条常驻通知", cfg.showNotification) {
-            cfg.showNotification = it
-            toast("重启无障碍服务后生效")
-        }
-
-        // 抓屏诊断
-        section("抓屏诊断（读不到消息时用这个）")
-        sub(
-            "用法：在微信聊天页拉下通知栏点「诊断抓屏」；或者点下面这个按钮，然后 3 秒内切回微信。\n" +
-                "导出的是当前窗口的节点结构（类名 / viewId / 坐标 / 文字标志），用来排查『为什么读不到消息』。\n" +
-                "只存在本机，不会自动上传 —— 只有你点「分享」才会发出去。"
-        )
-        button("3 秒后抓取微信窗口") {
-            val svc = WatchService.instance
-            if (svc == null) {
-                toast("无障碍服务没在运行")
-            } else {
-                svc.dumpAfter(3000)
-                toast("好，3 秒内切回微信聊天页")
             }
         }
-        button("分享最近一次诊断") { shareDump() }
-        button("把最近诊断显示在日志区") {
-            val d = cfg.lastDump
-            if (d.isEmpty()) toast("还没有诊断数据") else logText.text = d
-        }
-
-        // 维护
-        section("维护")
-        logText = body("")
-        button("刷新日志") { refreshDynamic() }
-        button("清空日志") {
-            AppLog.clear()
-            refreshDynamic()
-        }
-        button("清空全部设置（含密钥与联系人）") {
-            ScreenshotCleanup.disable(this)
-            cfg.clearAll()
-            toast("已清空，重开本页恢复默认")
-            recreate()
-        }
-        sub("隐私：密钥、联系人表、日志留在本机。截图由 ML Kit 在本机识字，判读请求将相关聊天文字发往 Jev。")
+        dialog.show()
     }
 
-    private fun startScreenshotWatch() {
-        if (Build.VERSION.SDK_INT < 29) {
-            toast("截图监听需要 Android 10 或更新版本", true)
+    private fun startListening(askNotifications: Boolean = true) {
+        if (!cfg.hasKey()) {
+            editKey(startAfterSave = true)
             return
         }
         if (!ScreenshotAccess.canReadNewImages(this)) {
-            requestPermissions(ScreenshotAccess.imagePermissions(), REQUEST_SCREENSHOT_IMAGES)
+            requestPermissions(ScreenshotAccess.imagePermissions(), REQUEST_IMAGES)
             return
         }
         if (!ScreenshotAccess.canCheckForegroundApp(this)) {
-            toast("请在使用情况访问权限中选中旁观者并允许访问", true)
-            startActivityForResult(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS), REQUEST_SCREENSHOT_USAGE)
+            AlertDialog.Builder(this)
+                .setTitle("允许使用情况访问")
+                .setMessage("这项权限用于确认截图时微信正在使用。请在系统设置中选择「旁观者」并允许访问，然后返回。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("打开系统设置") { _, _ ->
+                    openSettings(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS), REQUEST_USAGE)
+                }
+                .show()
             return
         }
-        startForegroundService(Intent(this, ScreenshotWatchService::class.java))
-        statusText.postDelayed({ refreshDynamic() }, 300)
+        if (askNotifications && Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+            return
+        }
+        startForegroundService(watchIntent())
+    }
+
+    private fun openSettings(intent: Intent, requestCode: Int? = null) {
+        try {
+            if (requestCode == null) startActivity(intent) else startActivityForResult(intent, requestCode)
+        } catch (_: ActivityNotFoundException) {
+            Toast3.toast(this, "无法打开此页面", true)
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_SCREENSHOT_IMAGES) {
-            if (ScreenshotAccess.canReadNewImages(this)) startScreenshotWatch()
-            else toast("自动发现新截图需要允许照片读取，选择部分照片无法监听新截图", true)
+        when (requestCode) {
+            REQUEST_IMAGES -> if (ScreenshotAccess.canReadNewImages(this)) {
+                startListening()
+            } else {
+                Toast3.toast(this, "需要允许访问所有照片，才能发现新截图。", true)
+            }
+            REQUEST_NOTIFICATIONS -> startListening(askNotifications = false)
         }
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_SCREENSHOT_USAGE && ScreenshotAccess.canCheckForegroundApp(this)) {
-            startScreenshotWatch()
-        }
-        if (requestCode == REQUEST_SCREENSHOT_CLEANUP && resultCode == RESULT_OK) {
-            val folder = data?.data ?: return
-            if (ScreenshotCleanup.enable(this, folder, data.flags)) {
-                toast("已开启处理后删除")
-            } else {
-                toast("请选择手机内截图所在的 Screenshots 文件夹并允许写入", true)
-            }
-            refreshDynamic()
-        }
+        if (requestCode == REQUEST_USAGE && ScreenshotAccess.canCheckForegroundApp(this)) startListening()
     }
 
-    private fun shareDump() {
-        val d = cfg.lastDump
-        if (d.isEmpty()) {
-            toast("还没有诊断数据：先去微信里点通知栏「诊断抓屏」", true)
-            return
-        }
-        try {
-            val i = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_SUBJECT, "旁观者抓屏诊断")
-                putExtra(Intent.EXTRA_TEXT, d)
-            }
-            startActivity(Intent.createChooser(i, "把诊断发给作者"))
-        } catch (e: Exception) {
-            toast("分享失败：${e.message}", true)
-        }
-    }
+    private fun watchIntent() = Intent(this, ScreenshotWatchService::class.java)
 
-    private fun refreshDynamic() {
-        val on = WatchService.instance != null
-        statusText.text = buildString {
-            append("截图监听：").append(if (ScreenshotWatchService.active) "已开启" else "未开启").append('\n')
-            append("处理后删除：").append(if (cfg.screenshotCleanupFolder.isNotEmpty()) "已开启" else "未开启").append('\n')
-            append("无障碍服务：").append(if (on) "已开启" else "未开启").append('\n')
-            append("密钥：").append(if (cfg.hasKey()) "已配置（${cfg.apiKey.length} 字符）" else "未配置").append('\n')
-            append("当前设置：").append(cfg.lang).append(" · ").append(cfg.model)
-            append(" · 情绪 ").append(cfg.emotionTop).append(" 条 · 上下文 ").append(cfg.contextN).append(" 句")
-            append(" · 自动判读 ").append(if (cfg.autoAnalyze) "开" else "关")
-            append('\n').append("版本：").append(BuildConfig.VERSION_NAME)
-        }
-        lastText.text = "最近一次结果：\n" + cfg.lastVerdict.ifEmpty { "(还没有判读过)" }
-        logText.text = "日志（最近 " + AppLog.text().split('\n').size + " 行）：\n" + AppLog.text()
-    }
-
-    // ────────────────────────── 小工具
-
-    private fun title(t: String) = page.addView(TextView(this).apply {
-        text = t
-        setTextColor(color(R.color.text))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
-        setPadding(0, 0, 0, dp(6))
-    })
-
-    private fun section(t: String) = page.addView(TextView(this).apply {
-        text = t
-        setTextColor(color(R.color.brand))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-        setPadding(0, dp(22), 0, dp(4))
-    })
-
-    private fun sub(t: String) = page.addView(TextView(this).apply {
-        text = t
-        setTextColor(color(R.color.text_dim))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
-        setLineSpacing(dp(3).toFloat(), 1f)
-        setPadding(0, dp(2), 0, dp(6))
-    })
-
-    private fun body(t: String) = TextView(this).apply {
-        text = t
-        setTextColor(color(R.color.text))
-        setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-        typeface = android.graphics.Typeface.MONOSPACE
-        setLineSpacing(dp(3).toFloat(), 1f)
-        setPadding(dp(10), dp(10), dp(10), dp(10))
-        background = card()
-        page.addView(this, margins())
-    }
-
-    private fun edit(value: String, hint: String, password: Boolean = false, multiline: Boolean = false) =
-        EditText(this).apply {
-            setText(value)
-            this.hint = hint
-            setTextColor(color(R.color.text))
-            setHintTextColor(color(R.color.text_dim))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            background = card()
-            setPadding(dp(10), dp(10), dp(10), dp(10))
-            if (password) inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            if (multiline) {
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-                minLines = 4
-                gravity = Gravity.TOP or Gravity.START
-            }
-            page.addView(this, margins())
+    private fun label(value: String, size: Int, color: Int = R.color.text, bold: Boolean = false) =
+        TextView(this).apply {
+            text = value
+            textSize = size.toFloat()
+            setTextColor(getColor(color))
+            if (bold) setTypeface(typeface, Typeface.BOLD)
         }
 
-    private fun switchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-        val sw = Switch(this).apply {
-            isChecked = checked
-            setOnCheckedChangeListener { _, v -> onChange(v) }
-        }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = card()
-            setPadding(dp(10), dp(6), dp(10), dp(6))
-            addView(TextView(this@SettingsActivity).apply {
-                text = label
-                setTextColor(color(R.color.text))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(sw)
-        }
-        page.addView(row, margins())
-    }
+    private fun row(top: Int) = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+    ).apply { topMargin = dp(top) }
 
-    private fun spinner(label: String, options: List<String>, index: Int, onPick: (Int) -> Unit) {
-        val sp = Spinner(this).apply {
-            adapter = ArrayAdapter(this@SettingsActivity, android.R.layout.simple_spinner_dropdown_item, options)
-            setSelection(index.coerceIn(0, (options.size - 1).coerceAtLeast(0)))
-            onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
-                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) =
-                    onPick(position)
-
-                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
-            }
-        }
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = card()
-            setPadding(dp(10), dp(4), dp(10), dp(4))
-            addView(TextView(this@SettingsActivity).apply {
-                text = label
-                setTextColor(color(R.color.text))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(sp)
-        }
-        page.addView(row, margins())
-    }
-
-    private fun button(label: String, onClick: () -> Unit) {
-        page.addView(Button(this).apply {
-            text = label
-            setOnClickListener { onClick() }
-        }, margins())
-    }
-
-    private fun card(): GradientDrawable = GradientDrawable().apply {
-        setColor(color(R.color.card))
-        cornerRadius = dp(10).toFloat()
-    }
-
-    private fun margins(): LinearLayout.LayoutParams = LinearLayout.LayoutParams(
-        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-    ).apply { topMargin = dp(6) }
-
-    private fun dp(v: Int): Int = Math.round(v * resources.displayMetrics.density)
-
-    private fun color(id: Int): Int = if (Build.VERSION.SDK_INT >= 23) getColor(id) else Color.WHITE
-
-    private fun toast(t: String, long: Boolean = false) = Toast3.toast(this, t, long)
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
     companion object {
-        private const val REQUEST_SCREENSHOT_IMAGES = 2
-        private const val REQUEST_SCREENSHOT_USAGE = 3
-        private const val REQUEST_SCREENSHOT_CLEANUP = 4
+        private const val REQUEST_IMAGES = 1
+        private const val REQUEST_USAGE = 2
+        private const val REQUEST_NOTIFICATIONS = 3
     }
 }

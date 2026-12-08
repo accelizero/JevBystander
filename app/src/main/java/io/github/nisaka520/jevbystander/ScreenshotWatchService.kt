@@ -16,8 +16,10 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.provider.MediaStore
 
-/** Watches newly published screenshots without connecting to the accessibility service. */
+/** Watches newly published screenshots while the user has enabled listening. */
 class ScreenshotWatchService : Service() {
+    private data class Screenshot(val uri: Uri, val capturedAt: Long)
+
     private val thread = HandlerThread("jev-screenshot")
     private lateinit var worker: Handler
     private var reader: ScreenshotOcr? = null
@@ -46,7 +48,7 @@ class ScreenshotWatchService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (Build.VERSION.SDK_INT < 29 || !ScreenshotAccess.canReadNewImages(this) ||
+        if (!ScreenshotAccess.canReadNewImages(this) ||
             !ScreenshotAccess.canCheckForegroundApp(this)
         ) {
             Toast3.toast(this, "截图监听需要照片读取和使用情况访问权限", true)
@@ -63,7 +65,7 @@ class ScreenshotWatchService : Service() {
             }
             contentResolver.registerContentObserver(screenshots, true, observer)
             observing = true
-            active = true
+            updateState(true)
             AppLog.add("截图监听已启动")
             scheduleScan()
         }
@@ -72,7 +74,7 @@ class ScreenshotWatchService : Service() {
 
     override fun onDestroy() {
         stopped = true
-        active = false
+        updateState(false)
         if (observing) {
             contentResolver.unregisterContentObserver(observer)
             AppLog.add("截图监听已停止")
@@ -135,18 +137,17 @@ class ScreenshotWatchService : Service() {
                 continue
             }
             AppLog.add("截图 OCR 完成：共 ${digest.msgs.size} 条消息")
-            val app = applicationContext
-            Analyzer.run(app, digest, manual = false, onSuccess = ScreenshotCleanup.completion(app, image))
+            Analyzer.run(applicationContext, digest)
             scheduleScan()
             return
         }
     }
 
-    private fun recentScreenshots(cutoff: Long): List<ScreenshotFile> {
+    private fun recentScreenshots(cutoff: Long): List<Screenshot> {
         val columns = arrayOf(
             MediaStore.Images.Media._ID, MediaStore.Images.Media.DATE_TAKEN,
             MediaStore.Images.Media.DATE_ADDED, MediaStore.Images.Media.RELATIVE_PATH,
-            MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.SIZE, MediaStore.Images.Media.DATE_MODIFIED
+            MediaStore.Images.Media.DISPLAY_NAME
         )
         val selection = "${MediaStore.Images.Media.DATE_ADDED} >= ? AND ${MediaStore.Images.Media.IS_PENDING} = 0"
         val cursor = contentResolver.query(screenshots, columns, selection,
@@ -156,16 +157,23 @@ class ScreenshotWatchService : Service() {
                 while (it.moveToNext()) {
                     val path = it.getString(3).orEmpty()
                     val name = it.getString(4).orEmpty()
-                    if (!ScreenshotCleanup.isScreenshotDirectory(path) || !name.startsWith("Screenshot", ignoreCase = true)) continue
+                    if (path.trimEnd('/').lowercase() !in SCREENSHOT_DIRECTORIES ||
+                        !name.startsWith("Screenshot", ignoreCase = true)
+                    ) continue
                     val added = it.getLong(2) * 1000
                     val taken = it.getLong(1)
                     if (taken >= cutoff && taken in added - RECENT_MS..added + 2000) {
-                        add(ScreenshotFile(ContentUris.withAppendedId(screenshots, it.getLong(0)),
-                            taken, path, name, it.getLong(5), it.getLong(6)))
+                        add(Screenshot(ContentUris.withAppendedId(screenshots, it.getLong(0)), taken))
                     }
                 }
             }.sortedBy { it.capturedAt }
         }.orEmpty()
+    }
+
+    private fun updateState(active: Boolean) {
+        if (Companion.active == active) return
+        Companion.active = active
+        sendBroadcast(Intent(ACTION_STATE_CHANGED).setPackage(packageName))
     }
 
     private fun createNotification(): Notification {
@@ -186,6 +194,8 @@ class ScreenshotWatchService : Service() {
     }
 
     companion object {
+        const val ACTION_STATE_CHANGED = "io.github.nisaka520.jevbystander.SCREENSHOT_WATCH_STATE_CHANGED"
+        private val SCREENSHOT_DIRECTORIES = setOf("pictures/screenshots", "dcim/screenshots", "screenshots")
         private const val CHANNEL = "jev_screenshot_watch"
         private const val NOTIFICATION_ID = 1002
         private const val ACTION_STOP = "io.github.nisaka520.jevbystander.STOP_SCREENSHOT_WATCH"

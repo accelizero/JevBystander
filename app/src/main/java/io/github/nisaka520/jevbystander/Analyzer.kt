@@ -4,103 +4,49 @@ import android.content.Context
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * 判读流程的编排：抓屏结果 → 关系匹配 → state → 调 Jev → 3 条 Toast。
- *
- * 同一时刻只允许一次判读在跑（无障碍事件很密集，重复触发只会互相踩）；
- * 手动触发（磁贴/无障碍按钮）在忙的时候会明确告诉你"正在判读中"，
- * 而不是静默丢掉 —— 这类工具最忌讳"点了没反应"。
- */
 object Analyzer {
-
-    private val pool = Executors.newSingleThreadExecutor { r -> Thread(r, "jev-analyze") }
+    private const val LANGUAGE = "zh"
+    private const val EMOTION_COUNT = 3
+    private val pool = Executors.newSingleThreadExecutor { task -> Thread(task, "jev-analyze") }
     private val running = AtomicBoolean(false)
 
-    fun run(ctx: Context, digest: Digest, manual: Boolean = true, onSuccess: (() -> Unit)? = null) {
+    fun run(ctx: Context, digest: Digest) {
         val cfg = Config(ctx)
-        if (!cfg.hasKey()) {
-            Toast3.toast(ctx, "还没填接口密钥：打开「旁观者」设置 → 接口密钥", true)
-            AppLog.add("未配置密钥，已拒绝判读")
+        val apiKey = cfg.apiKey
+        if (apiKey.length < Config.MIN_KEY_LENGTH) {
+            Toast3.toast(ctx, "请先在旁观者中设置 Jev 密钥", true)
             return
         }
-        if (!running.compareAndSet(false, true)) {
-            if (manual) Toast3.toast(ctx, "上一次还在判读中…")
-            return
-        }
+        val state = digest.state()
+        if (state.isEmpty() || !running.compareAndSet(false, true)) return
 
-        val target = digest.latestPeerMessage()
-        if (target == null) {
-            running.set(false)
-            if (manual) {
-                Toast3.toast(
-                    ctx,
-                    if (digest.msgs.isEmpty()) "这个窗口没读到任何消息文字（点通知栏「诊断抓屏」导出发我）"
-                    else "读到了 ${digest.msgs.size} 条，但都像是我自己发的（点「诊断抓屏」导出）",
-                    true
-                )
-            }
-            AppLog.add(
-                "抓屏结果里没有对方消息（标题=「${digest.title}」，共 ${digest.msgs.size} 条）：" +
-                    digest.msgs.takeLast(6).joinToString(" | ") { (if (it.mine) "我:" else "对方:") + it.text.take(20) }
-            )
-            return
-        }
-
-        val contact = Contacts.match(cfg.contacts(), digest.title, digest.peer)
-            ?: Contacts.fallback(digest.title)
-        val state = digest.state(contact, cfg.contextN)
-        if (state.isEmpty()) {
-            running.set(false)
-            Toast3.toast(ctx, "没拼出可判读的内容", true)
-            return
-        }
-
-        if (cfg.showAnalyzing) Toast3.toast(ctx, "Jev 分析中…")
-        AppLog.add("判读开始：标题=${digest.title} 关系=${contact.relation} 上下文=${cfg.contextN} 语言=${cfg.lang} 消息长度=${target.text.length}")
-
-        pool.execute(guarded(ctx) {
-            val body = Prompt.requestJson(state, cfg.model, cfg.lang)
-            val t0 = System.currentTimeMillis()
-            val result = JevHttp.analyze(cfg.apiKey, body)
-            val cost = System.currentTimeMillis() - t0
-            when (result) {
-                is JevResult.Err -> {
-                    AppLog.add("判读失败（${cost}ms）：${result.message}")
-                    Toast3.toast(ctx, "Jev 失败：" + result.message, true)
-                }
-                is JevResult.Ok -> {
-                    val v = Verdicts.parse(result.body, cfg.lang, cfg.emotionTop)
-                    if (v == null) {
-                        AppLog.add("响应里没有可用答案（${cost}ms）：" + result.body.take(300))
-                        Toast3.toast(ctx, "Jev 返回了空结果，看设置里的日志", true)
-                    } else {
-                        cfg.lastVerdict = v.detail() + "\n（" + cost + "ms · " + contact.relation + " · " + cfg.lang + "）"
-                        AppLog.add("判读完成（${cost}ms）：" + v.lines(cfg.emotionTop).joinToString(" / ").replace("\n", " "))
-                        Toast3.showLines(ctx, v.lines(cfg.emotionTop), cfg.toastGapMs, cfg.longResultToast)
-                        onSuccess?.invoke()
+        pool.execute {
+            try {
+                val body = Prompt.requestJson(state, Prompt.DEFAULT_MODEL, LANGUAGE)
+                val startedAt = System.currentTimeMillis()
+                when (val result = JevHttp.analyze(apiKey, body)) {
+                    is JevResult.Err -> {
+                        AppLog.add("Jev 判读失败")
+                        Toast3.toast(ctx, result.message, true)
+                    }
+                    is JevResult.Ok -> {
+                        val verdict = Verdicts.parse(result.body, LANGUAGE, EMOTION_COUNT)
+                        if (verdict == null) {
+                            Toast3.toast(ctx, "Jev 未返回可用结果，请重新截图", true)
+                        } else {
+                            cfg.lastVerdict = verdict.detail()
+                            AppLog.add("判读完成（${System.currentTimeMillis() - startedAt}ms）")
+                            Toast3.showLines(ctx, verdict.lines(EMOTION_COUNT))
+                        }
                     }
                 }
+            } catch (failure: Throwable) {
+                // Malformed responses can also throw errors from the JSON parser.
+                AppLog.add("判读异常：${failure.javaClass.simpleName}")
+                Toast3.toast(ctx, "判读出错，请重新截图", true)
+            } finally {
+                running.set(false)
             }
-        })
-    }
-
-    /**
-     * 判读线程的统一收口：**任何** Throwable 都要复位 `running`。
-     *
-     * 为什么必须有它：`running` 是「正在判读」的闸门，原来只有正常走完才在末尾复位；
-     * 线程体里 `Verdicts.parse` 的 `Json.parse` 是递归下降，响应体又是外部输入，
-     * 畸形/超深响应抛的是 `StackOverflowError`（Error，catch(Exception) 接不住）。
-     * 一旦漏掉，`busy()` 永远为真：自动模式静默不动，手动入口一直弹「上一次还在判读中」，
-     * 只能杀进程才恢复。
-     */
-    private fun guarded(ctx: Context, body: () -> Unit): Runnable = Runnable {
-        try {
-            body()
-        } catch (t: Throwable) {
-            AppLog.add("判读线程异常（已复位，下次仍可判读）：${t.javaClass.simpleName} ${t.message ?: ""}")
-            Toast3.toast(ctx, "判读出错：" + t.javaClass.simpleName, true)
-        } finally {
-            running.set(false)
         }
     }
 
