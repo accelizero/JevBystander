@@ -1,8 +1,11 @@
 package io.github.nisaka520.jevbystander
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityManager
 import android.widget.Toast
 
 /**
@@ -14,28 +17,33 @@ import android.widget.Toast
  */
 object Toast3 {
 
+    private const val SHORT_MS = 2000
+    private const val LONG_MS = 3500
+    private const val TRANSITION_MS = 250
     private val main = Handler(Looper.getMainLooper())
-    private var showing = false
+    private var nextResultAt = 0L
 
-    fun showLines(app: Context, lines: List<String>, gapMs: Int, onDone: (() -> Unit)? = null) {
+    fun showLines(app: Context, lines: List<String>, gapMs: Int, long: Boolean) {
+        if (lines.isEmpty()) return
         val ctx = app.applicationContext
-        showing = true
-        lines.forEachIndexed { i, text ->
-            main.postDelayed({
-                safeToast(ctx, text)
-                if (i == lines.lastIndex) {
-                    showing = false
-                    onDone?.invoke()
-                }
-            }, (gapMs.toLong() * i))
+        main.post {
+            val nominalMs = if (long) LONG_MS else SHORT_MS
+            val displayMs = if (Build.VERSION.SDK_INT >= 29) {
+                ctx.getSystemService(AccessibilityManager::class.java)
+                    ?.getRecommendedTimeoutMillis(nominalMs, AccessibilityManager.FLAG_CONTENT_TEXT) ?: nominalMs
+            } else nominalMs
+            val spacing = maxOf(gapMs.toLong(), displayMs.toLong() + TRANSITION_MS)
+            val startAt = maxOf(SystemClock.uptimeMillis(), nextResultAt)
+            lines.forEachIndexed { index, text ->
+                main.postAtTime({ safeToast(ctx, text, long) }, startAt + spacing * index)
+            }
+            nextResultAt = startAt + spacing * lines.size
         }
     }
 
     fun toast(app: Context, text: String, long: Boolean = false) {
         main.post { safeToast(app.applicationContext, text, long) }
     }
-
-    fun busy(): Boolean = showing
 
     private fun safeToast(ctx: Context, text: String, long: Boolean = false) {
         try {

@@ -66,7 +66,7 @@ class WatchService : AccessibilityService() {
         if (e.packageName?.toString() != WeChatReader.WECHAT_PKG) return
         val cfg = Config(this)
         if (!cfg.autoAnalyze) return
-        if (Analyzer.busy()) return
+        if (ScreenshotWatchService.active || Analyzer.busy()) return
         pending?.let { handler.removeCallbacks(it) }
         val r = Runnable { autoRun() }
         pending = r
@@ -75,6 +75,7 @@ class WatchService : AccessibilityService() {
 
     private fun autoRun() {
         pending = null
+        if (ScreenshotWatchService.active) return
         val cfg = Config(this)
         val d = WeChatReader.capture(this, cfg.linkQuotes) ?: return
         val t = d.latestPeerMessage()?.text ?: return

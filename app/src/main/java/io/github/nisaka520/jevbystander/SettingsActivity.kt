@@ -64,12 +64,30 @@ class SettingsActivity : Activity() {
 
     private fun buildStatic() {
         title("旁观者")
-        sub("长按不需要、悬浮窗不需要 —— 在微信里点一下，弹 3 条提示：意图/情绪、着急、建议。")
+        sub("判读微信聊天的意图、情绪、紧急度和应对建议。")
 
         // 状态
         section("状态")
         statusText = body("")
         lastText = body("")
+
+        section("微信截图自动判读")
+        sub("开启后，回到微信单聊页，关闭键盘并用系统截屏。旁观者在本机识别新截图，把识别出的聊天文字交给 Jev。截图受系统保护时，无法从截屏取得这页文字。")
+        button("授权并开始截图监听") { startScreenshotWatch() }
+        button("停止截图监听") {
+            stopService(Intent(this, ScreenshotWatchService::class.java))
+            statusText.postDelayed({ refreshDynamic() }, 300)
+        }
+        sub("可选：授权截图文件夹后，Jev 判读成功会永久删除对应截图。识别或判读失败的截图会保留。")
+        button("授权文件夹并开启处理后删除") {
+            startActivityForResult(ScreenshotCleanup.folderPicker(), REQUEST_SCREENSHOT_CLEANUP)
+        }
+        button("关闭处理后删除") {
+            ScreenshotCleanup.disable(this)
+            refreshDynamic()
+        }
+
+        section("无障碍读屏")
         button("打开无障碍设置") {
             try {
                 startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -159,10 +177,12 @@ class SettingsActivity : Activity() {
             "上下文句数", listOf("0", "1", "2", "3", "5", "7", "10"),
             listOf(0, 1, 2, 3, 5, 7, 10).indexOf(cfg.contextN).coerceAtLeast(0)
         ) { cfg.contextN = listOf(0, 1, 2, 3, 5, 7, 10)[it] }
-        spinner(
-            "3 条之间的间隔", listOf("1200ms", "2000ms", "3000ms"),
-            listOf(1200, 2000, 3000).indexOf(cfg.toastGapMs).coerceAtLeast(0)
-        ) { cfg.toastGapMs = listOf(1200, 2000, 3000)[it] }
+        spinner("结果提示时长", listOf("短 · 约 2 秒", "长 · 约 3.5 秒"), if (cfg.longResultToast) 1 else 0) {
+            cfg.longResultToast = it == 1
+        }
+        val toastGaps = listOf(1200, 2000, 3000, 4000, 5000, 6000)
+        spinner("提示之间的最短间隔", toastGaps.map { "$it ms" },
+            toastGaps.indexOf(cfg.toastGapMs).coerceAtLeast(0)) { cfg.toastGapMs = toastGaps[it] }
         switchRow("分析中先弹一条「Jev 分析中…」（关掉就只剩 3 条）", cfg.showAnalyzing) { cfg.showAnalyzing = it }
         switchRow("自动判读（检测到对方新消息就分析，默认关）", cfg.autoAnalyze) { cfg.autoAnalyze = it }
         spinner(
@@ -206,11 +226,54 @@ class SettingsActivity : Activity() {
             refreshDynamic()
         }
         button("清空全部设置（含密钥与联系人）") {
+            ScreenshotCleanup.disable(this)
             cfg.clearAll()
             toast("已清空，重开本页恢复默认")
             recreate()
         }
-        sub("隐私：密钥、联系人表、日志全部只在本机 SharedPreferences 里；没有云端、没有统计、没有第三方 SDK。")
+        sub("隐私：密钥、联系人表、日志留在本机。截图由 ML Kit 在本机识字，判读请求将相关聊天文字发往 Jev。")
+    }
+
+    private fun startScreenshotWatch() {
+        if (Build.VERSION.SDK_INT < 29) {
+            toast("截图监听需要 Android 10 或更新版本", true)
+            return
+        }
+        if (!ScreenshotAccess.canReadNewImages(this)) {
+            requestPermissions(ScreenshotAccess.imagePermissions(), REQUEST_SCREENSHOT_IMAGES)
+            return
+        }
+        if (!ScreenshotAccess.canCheckForegroundApp(this)) {
+            toast("请在使用情况访问权限中选中旁观者并允许访问", true)
+            startActivityForResult(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS), REQUEST_SCREENSHOT_USAGE)
+            return
+        }
+        startForegroundService(Intent(this, ScreenshotWatchService::class.java))
+        statusText.postDelayed({ refreshDynamic() }, 300)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_SCREENSHOT_IMAGES) {
+            if (ScreenshotAccess.canReadNewImages(this)) startScreenshotWatch()
+            else toast("自动发现新截图需要允许照片读取，选择部分照片无法监听新截图", true)
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_SCREENSHOT_USAGE && ScreenshotAccess.canCheckForegroundApp(this)) {
+            startScreenshotWatch()
+        }
+        if (requestCode == REQUEST_SCREENSHOT_CLEANUP && resultCode == RESULT_OK) {
+            val folder = data?.data ?: return
+            if (ScreenshotCleanup.enable(this, folder, data.flags)) {
+                toast("已开启处理后删除")
+            } else {
+                toast("请选择手机内截图所在的 Screenshots 文件夹并允许写入", true)
+            }
+            refreshDynamic()
+        }
     }
 
     private fun shareDump() {
@@ -234,7 +297,9 @@ class SettingsActivity : Activity() {
     private fun refreshDynamic() {
         val on = WatchService.instance != null
         statusText.text = buildString {
-            append("无障碍服务：").append(if (on) "已开启 ✓" else "未开启 ✗（上面那个按钮去开）").append('\n')
+            append("截图监听：").append(if (ScreenshotWatchService.active) "已开启" else "未开启").append('\n')
+            append("处理后删除：").append(if (cfg.screenshotCleanupFolder.isNotEmpty()) "已开启" else "未开启").append('\n')
+            append("无障碍服务：").append(if (on) "已开启" else "未开启").append('\n')
             append("密钥：").append(if (cfg.hasKey()) "已配置（${cfg.apiKey.length} 字符）" else "未配置").append('\n')
             append("当前设置：").append(cfg.lang).append(" · ").append(cfg.model)
             append(" · 情绪 ").append(cfg.emotionTop).append(" 条 · 上下文 ").append(cfg.contextN).append(" 句")
@@ -365,4 +430,10 @@ class SettingsActivity : Activity() {
     private fun color(id: Int): Int = if (Build.VERSION.SDK_INT >= 23) getColor(id) else Color.WHITE
 
     private fun toast(t: String, long: Boolean = false) = Toast3.toast(this, t, long)
+
+    companion object {
+        private const val REQUEST_SCREENSHOT_IMAGES = 2
+        private const val REQUEST_SCREENSHOT_USAGE = 3
+        private const val REQUEST_SCREENSHOT_CLEANUP = 4
+    }
 }

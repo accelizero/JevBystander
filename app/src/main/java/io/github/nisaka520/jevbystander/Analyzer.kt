@@ -16,7 +16,7 @@ object Analyzer {
     private val pool = Executors.newSingleThreadExecutor { r -> Thread(r, "jev-analyze") }
     private val running = AtomicBoolean(false)
 
-    fun run(ctx: Context, digest: Digest, manual: Boolean = true) {
+    fun run(ctx: Context, digest: Digest, manual: Boolean = true, onSuccess: (() -> Unit)? = null) {
         val cfg = Config(ctx)
         if (!cfg.hasKey()) {
             Toast3.toast(ctx, "还没填接口密钥：打开「旁观者」设置 → 接口密钥", true)
@@ -76,7 +76,8 @@ object Analyzer {
                     } else {
                         cfg.lastVerdict = v.detail() + "\n（" + cost + "ms · " + contact.relation + " · " + cfg.lang + "）"
                         AppLog.add("判读完成（${cost}ms）：" + v.lines(cfg.emotionTop).joinToString(" / ").replace("\n", " "))
-                        Toast3.showLines(ctx, v.lines(cfg.emotionTop), cfg.toastGapMs)
+                        Toast3.showLines(ctx, v.lines(cfg.emotionTop), cfg.toastGapMs, cfg.longResultToast)
+                        onSuccess?.invoke()
                     }
                 }
             }

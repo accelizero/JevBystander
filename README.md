@@ -3,16 +3,14 @@
 > 在微信里，把对方的这句话交给 [Jev](https://typesafe.ai) 判一下：**意图 / 情绪 / 着急程度 / 该用什么姿态回**，
 > 然后**只弹 3 条提示**。不生成回复文案，不替你发消息，不悬浮窗，不修改微信。
 
-安卓无障碍应用，**零第三方依赖**（只有一个 APK，无 AndroidX、无 ML Kit、无网络库）。
+安卓微信单聊判读。支持无障碍读屏和新截图本机 OCR。
 
 [![Release](https://img.shields.io/github/v/release/Nisaka520/JevBystander?color=4c9aff)](../../releases/latest)
 [![build](https://github.com/Nisaka520/JevBystander/actions/workflows/build.yml/badge.svg)](../../actions/workflows/build.yml)
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84)
-![APK](https://img.shields.io/badge/APK-861%20KB-blue)
-![依赖](https://img.shields.io/badge/依赖-零个-brightgreen)
 [![License](https://img.shields.io/github/license/Nisaka520/JevBystander)](LICENSE)
 
-**⬇ [下载最新 APK](https://github.com/Nisaka520/JevBystander/releases/latest/download/JevBystander-debug.apk)**（861 KB · Android 8.0+ 直装）
+**⬇ [下载上游发布的 APK](https://github.com/Nisaka520/JevBystander/releases/latest/download/JevBystander-debug.apk)**
 · 🌐 [产品页](https://nisaka520.github.io/JevBystander/) · 📝 [更新日志](CHANGELOG.md)
 
 
@@ -30,7 +28,7 @@
 建议：正常交流 90%
 ```
 
-**它不做什么**：不生成回复文案、不填入输入框、不点击、不发送、不截屏 OCR、不读其它 App、不上传任何东西。
+旁观者显示判读结果，由你自行决定回复。配置 Jev 后，参与判读的文字会发送给该服务。
 
 ## 跟另外两个项目的关系（先说清楚）
 
@@ -44,11 +42,11 @@
 | 维度 | jev-chat-jarvis | 本项目 |
 |---|---|---|
 | 输出 | 悬浮窗 + 3 条候选回复（要第二个文本模型） | **只有 3 条 Toast**，不生成任何文案 |
-| 采集 | 无障碍树 **+ 截图 OCR 兜底**（APK 27MB） | 只读无障碍树，**不做截图/OCR** |
-| 依赖 | Kotlin + AndroidX + ML Kit | **零第三方依赖**（手写 JSON、`HttpURLConnection`、原生 View） |
+| 采集 | 无障碍树和截图 OCR | 无障碍读屏或新截图本机 OCR |
+| 依赖 | Kotlin + AndroidX + ML Kit | Kotlin、原生 View 和 ML Kit 中文 OCR |
 | 关系 | 联系人表 + 知识库笔记 + 历史 | 联系人表（别名 → 关系/性别/备注），无知识库 |
 | 场景 | 微信/QQ/X/飞书，含群聊 | **只做微信单聊** |
-| 触发 | 前台自动 + 悬浮窗 | 磁贴 / 无障碍按钮 / 通知按钮 / 可选自动（防抖） |
+| 触发 | 前台自动 + 悬浮窗 | 系统截屏 / 磁贴 / 无障碍按钮 / 通知按钮 / 可选自动读屏 |
 
 ## 安装
 
@@ -74,6 +72,15 @@ cd JevBystander
 ```
 
 ## 首次使用
+
+### 截图自动判读（Android 10+）
+
+1. 在旁观者中保存 Jev 密钥，点击「授权并开始截图监听」。授予照片读取和使用情况访问权限。使用情况只用于核对截屏时微信是否在前台。
+2. 打开微信单聊，收起键盘，再用手机的系统截屏。旁观者会监听系统相册中新保存的截图，用随包分发的 ML Kit 中文模型在手机上识字，并将符合单聊布局的文字交给 Jev。截图图片和原始 OCR 结果在本机处理。
+3. 在旁观者设置或常驻通知中点「停止监听」。如果当前页面禁止系统截屏或截屏未保存，监听服务收不到可供判读的图像。
+4. 如需清理图库，点「授权文件夹并开启处理后删除」，在系统文件选择器里选中截图所在的 `Screenshots` 文件夹。开启后，Jev 成功返回判读才会永久删除对应截图。可以随时关闭此选项并撤销目录授权。
+
+### 无障碍读屏
 
 1. **开启无障碍**：安装后打开 App → 「打开无障碍设置」→ 已下载的服务里找 **旁观者 · 微信判读** → 打开。
    （在系统无障碍设置里还能把它设成**无障碍快捷键/按钮**，之后三指长按就能触发）
@@ -105,7 +112,8 @@ cd JevBystander
 | 模型 | `jev-latest` / `jev-1.13.0` |
 | 情绪显示条数 | 1 / 3 / 5（情绪是**一次判定的完整概率分布**前 N 名，不是分开判 N 次） |
 | 上下文句数 | 0~10，屏幕上可见的最近几条 |
-| 3 条间隔 | 1200 / 2000 / 3000 ms |
+| 结果提示时长 | 短约 2 秒 / 长约 3.5 秒（默认），由 Android 控制 |
+| 提示之间的最短间隔 | 1200–6000 ms。上一条提示显示结束后，才会弹出下一条。 |
 | 分析中提示 | 关掉就只有 3 条结果 |
 | 自动判读 | 默认关；开了也不重复判读同一条消息 |
 | 引用块合成 | 启发式，默认关（宁可不合并，也不误吃一条消息） |
@@ -157,9 +165,6 @@ cd JevBystander
    我按你那份结构把适配规则调准。
 
 > 诊断内容**只存在本机**，不会自动上传；只有你自己点「分享」才会发出去。
-> 为什么不用 OCR：微信的消息文字本来就在无障碍树里（读屏软件就是靠它朗读的），
-> 能用树就不会用截图 —— 少一个 27MB 的依赖，也少一次截屏权限。真遇到不给树的情况，
-> 上面第 1 步会明确告诉我们，那时再谈 OCR 兜底。
 
 ## 常见问题
 

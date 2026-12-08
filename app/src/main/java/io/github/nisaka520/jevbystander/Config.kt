@@ -38,6 +38,10 @@ class Config(ctx: Context) {
         get() = sp.getInt("toast_gap_ms", 2000).coerceIn(600, 6000)
         set(v) = sp.edit().putInt("toast_gap_ms", v.coerceIn(600, 6000)).apply()
 
+    var longResultToast: Boolean
+        get() = sp.getBoolean("long_result_toast", true)
+        set(v) = sp.edit().putBoolean("long_result_toast", v).apply()
+
     /** 分析一开始先弹一条"分析中…"（第 0 条，可关；关了就只有 3 条结果） */
     var showAnalyzing: Boolean
         get() = sp.getBoolean("show_analyzing", true)
@@ -67,6 +71,10 @@ class Config(ctx: Context) {
     var lastVerdict: String
         get() = sp.getString("last_verdict", "").orEmpty()
         set(v) = sp.edit().putString("last_verdict", v).apply()
+
+    var screenshotCleanupFolder: String
+        get() = sp.getString("screenshot_cleanup_folder", "").orEmpty()
+        set(v) = sp.edit().putString("screenshot_cleanup_folder", v).apply()
 
     /** 最近一次抓屏诊断的原文（只在本机；分享与否由你决定） */
     var lastDump: String
