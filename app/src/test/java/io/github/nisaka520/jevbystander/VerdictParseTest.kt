@@ -108,6 +108,18 @@ class VerdictParseTest {
     }
 
     @Test
+    fun imageResultsRequireAReadablePeerMessage() {
+        fun response(target: String) = """{"answers":{
+            "visible_peer_message":{"choice":"$target"},
+            "intent":{"choice":"询问信息或情况"}
+        }}"""
+        assertNull(Verdicts.parse(zhBody, "zh", requireVisiblePeer = true))
+        assertNull(Verdicts.parse(response("missing"), "zh", requireVisiblePeer = true))
+        val verdict = Verdicts.parse(response("found"), "zh", requireVisiblePeer = true)
+        assertEquals("询问信息或情况", verdict?.intent)
+    }
+
+    @Test
     fun detailContainsRiskAndNeedReply() {
         val d = Verdicts.parse(zhBody, "zh")!!.detail()
         assertEquals(true, d.contains("待回复：0.65"))

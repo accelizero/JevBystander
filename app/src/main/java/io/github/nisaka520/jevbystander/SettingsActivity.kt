@@ -15,6 +15,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.Settings
 import android.text.InputType
 import android.view.WindowInsets
@@ -29,6 +30,7 @@ class SettingsActivity : Activity() {
     private lateinit var cfg: Config
     private lateinit var status: TextView
     private lateinit var toggle: Button
+    private lateinit var pickImage: Button
     private lateinit var result: TextView
     private lateinit var keyButton: Button
 
@@ -58,8 +60,14 @@ class SettingsActivity : Activity() {
         setContentView(scroll)
 
         page.addView(label(getString(R.string.app_name), 30, bold = true))
-        page.addView(label("在微信单聊页关闭键盘，用系统截屏即可判读。", 16, R.color.text_dim), row(8))
-        page.addView(label("图片在本机识别，聊天文字交给 Jev 判读。", 14, R.color.text_dim), row(6))
+        page.addView(label("选一张聊天截图，判读对方最近一条消息。", 16, R.color.text_dim), row(8))
+        pickImage = Button(this).apply {
+            text = "选择聊天截图"
+            isAllCaps = false
+            setOnClickListener { chooseImage() }
+        }
+        page.addView(pickImage, row(12))
+        page.addView(label("选中的截图会压缩后发送给 Jev。", 14, R.color.text_dim), row(6))
 
         status = label("", 16, bold = true)
         page.addView(status, row(24))
@@ -70,6 +78,7 @@ class SettingsActivity : Activity() {
             }
         }
         page.addView(toggle, row(4))
+        page.addView(label("自动监听微信截图，在本机识字后发送聊天文字。", 14, R.color.text_dim), row(6))
 
         page.addView(label("最近一次结果", 19, bold = true), row(24))
         result = label("", 16).apply {
@@ -89,6 +98,13 @@ class SettingsActivity : Activity() {
         }
         page.addView(keyButton, row(12))
         refresh()
+        if (savedInstanceState == null) confirmSharedImage(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        confirmSharedImage(intent)
     }
 
     override fun onStart() {
@@ -111,14 +127,67 @@ class SettingsActivity : Activity() {
 
     private fun refresh() {
         val active = ScreenshotWatchService.active
-        status.text = if (active) "截图监听已开启" else "截图监听已关闭"
+        status.text = if (active) "微信自动监听已开启" else "微信自动监听已关闭"
         toggle.text = if (active) "停止截图监听" else "开启截图监听"
         val latest = cfg.lastVerdict.ifEmpty { "完成一次微信截图判读后，结果会显示在这里。" }
         if (result.text.toString() != latest) result.text = latest
         keyButton.text = if (cfg.hasKey()) "更换 Jev 密钥" else "设置 Jev 密钥"
     }
 
-    private fun editKey(startAfterSave: Boolean = false) {
+    private fun chooseImage() {
+        val picker = if (Build.VERSION.SDK_INT >= 33) Intent(MediaStore.ACTION_PICK_IMAGES)
+            else Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE)
+        openSettings(picker.setType("image/*"), REQUEST_IMAGE_PICKER)
+    }
+
+    private fun confirmSharedImage(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND || intent.type?.startsWith("image/") != true) return
+        val uri = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            else intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
+        val image = uri ?: intent.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri
+        if (image?.scheme != "content") return
+        AlertDialog.Builder(this)
+            .setTitle("判读这张聊天截图")
+            .setMessage("截图会压缩后发送给 Jev，用于判读对方最近一条消息。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("发送并判读") { _, _ -> analyzeImage(image) }
+            .show()
+    }
+
+    private fun analyzeImage(uri: Uri) {
+        if (uri.scheme != "content") return
+        if (!cfg.hasKey()) {
+            editKey { analyzeImage(uri) }
+            return
+        }
+        val started = Analyzer.runImage(applicationContext, uri) { outcome ->
+            runOnUiThread {
+                if (isDestroyed || isFinishing) return@runOnUiThread
+                pickImage.isEnabled = true
+                pickImage.text = "选择聊天截图"
+                outcome.fold(
+                    onSuccess = { detail ->
+                        if (hasWindowFocus()) {
+                            AlertDialog.Builder(this)
+                                .setTitle("截图判读")
+                                .setMessage(detail)
+                                .setPositiveButton("关闭", null)
+                                .show()
+                        }
+                    },
+                    onFailure = { error -> StatusToast.show(this, error.message.orEmpty(), true) }
+                )
+            }
+        }
+        if (started) {
+            pickImage.isEnabled = false
+            pickImage.text = "正在判读截图…"
+        } else {
+            StatusToast.show(this, "上一张截图仍在判读")
+        }
+    }
+
+    private fun editKey(afterSave: () -> Unit = {}) {
         val entry = EditText(this).apply {
             hint = "粘贴 Jev API 密钥"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -145,7 +214,7 @@ class SettingsActivity : Activity() {
                 } else {
                     cfg.apiKey = key
                     dialog.dismiss()
-                    if (startAfterSave) startListening()
+                    afterSave()
                 }
             }
         }
@@ -154,7 +223,7 @@ class SettingsActivity : Activity() {
 
     private fun startListening(askNotifications: Boolean = true, askOverlay: Boolean = true) {
         if (!cfg.hasKey()) {
-            editKey(startAfterSave = true)
+            editKey { startListening() }
             return
         }
         if (!ScreenshotAccess.canReadNewImages(this)) {
@@ -224,6 +293,7 @@ class SettingsActivity : Activity() {
         when (requestCode) {
             REQUEST_USAGE -> if (ScreenshotAccess.canCheckForegroundApp(this)) startListening()
             REQUEST_OVERLAY -> startListening(askNotifications = false, askOverlay = false)
+            REQUEST_IMAGE_PICKER -> if (resultCode == RESULT_OK) data?.data?.let(::analyzeImage)
         }
     }
 
@@ -248,5 +318,6 @@ class SettingsActivity : Activity() {
         private const val REQUEST_USAGE = 2
         private const val REQUEST_NOTIFICATIONS = 3
         private const val REQUEST_OVERLAY = 4
+        private const val REQUEST_IMAGE_PICKER = 5
     }
 }

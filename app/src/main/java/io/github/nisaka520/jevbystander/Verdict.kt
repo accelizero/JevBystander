@@ -63,9 +63,12 @@ object Verdicts {
      * 解析 Jev 的响应体。lang 为 "en" 时把英文键映射回中文，保证下游只有一套口径。
      * 返回 null 表示这次响应里没有任何可用的答案（调用方据此报错，而不是弹一堆"—"）。
      */
-    fun parse(response: String, lang: String, emotionTop: Int = 3): Verdict? {
+    fun parse(response: String, lang: String, emotionTop: Int = 3, requireVisiblePeer: Boolean = false): Verdict? {
         val answers = Json.obj(Json.at(Json.parse(response), "answers"))
         if (answers.isEmpty()) return null
+        if (requireVisiblePeer && Json.str(Json.at(answers[Prompt.TARGET_QUESTION], "choice")) != Prompt.TARGET_FOUND) {
+            return null
+        }
 
         val intent = choiceOf(answers, "intent", lang)
         val emotions = distributionOf(answers, "emotion", lang, emotionTop)

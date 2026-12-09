@@ -23,6 +23,33 @@ class PromptTest {
     }
 
     @Test
+    fun imageRequestUsesOneJpegAssetAndSelectsTheLatestPeerBubble() {
+        val body = Json.obj(Json.parse(Prompt.imageRequestJson(byteArrayOf(0xff.toByte(), 0xd8.toByte()))))
+        val state = Json.obj(body["state"])
+        val imageRef = Json.str(state["截图"])
+        val assets = Json.obj(body["assets"])
+        val asset = Json.obj(assets[imageRef])
+        assertEquals("jev-1.14.0", body["model"])
+        assertEquals(setOf(imageRef), assets.keys)
+        assertEquals("image", asset["type"])
+        assertEquals("jpg", asset["format"])
+        assertEquals("/9g=", asset["data_base64"])
+        assertTrue(Json.str(state["选句规则"]).contains("最新"))
+        assertTrue(Json.str(state["选句规则"]).contains("左侧气泡是对方"))
+        val questions = Json.obj(body["questions"])
+        assertEquals("choice", Json.str(Json.at(questions[Prompt.TARGET_QUESTION], "type")))
+        assertTrue(questions.containsKey("intent"))
+        assertTrue(questions.containsKey("urgency"))
+    }
+
+    @Test
+    fun imageResizePreservesThePortraitScreenshotRatio() {
+        assertEquals(706 to 1568, ChatImage.fit(1080, 2400))
+        assertEquals(1568 to 706, ChatImage.fit(2400, 1080))
+        assertEquals(320 to 480, ChatImage.fit(320, 480))
+    }
+
+    @Test
     fun criteriaSizesMatchTheFrozenGrids() {
         for (lang in Prompt.LANGS) {
             val q = Json.obj(Json.at(Json.parse(Prompt.requestJson(state, "jev-latest", lang)), "questions"))

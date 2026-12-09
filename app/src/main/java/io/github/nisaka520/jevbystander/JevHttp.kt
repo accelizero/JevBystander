@@ -23,7 +23,10 @@ object JevHttp {
     fun analyze(apiKey: String, requestBody: String, timeoutMs: Int = 25000): JevResult =
         post(apiKey, requestBody, timeoutMs)
 
-    private fun post(apiKey: String, body: String, timeoutMs: Int): JevResult {
+    internal fun analyzeImage(apiKey: String, jpeg: ByteArray, timeoutMs: Int = 25000): JevResult =
+        post(apiKey, Prompt.imageRequestJson(jpeg), timeoutMs, image = true)
+
+    private fun post(apiKey: String, body: String, timeoutMs: Int, image: Boolean = false): JevResult {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(ENDPOINT).openConnection() as HttpsURLConnection).apply {
@@ -34,6 +37,10 @@ object JevHttp {
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Authorization", "Bearer $apiKey")
                 setRequestProperty("Accept", "application/json")
+                if (image) {
+                    instanceFollowRedirects = false
+                    setRequestProperty("TypeSafe-Danger-Zone-Images", "true")
+                }
             }
             OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(body) }
             val code = conn.responseCode
